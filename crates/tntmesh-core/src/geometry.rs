@@ -59,6 +59,16 @@ impl Default for Connector {
 }
 
 impl Connector {
+    pub(crate) fn gauge(self, height: f64, clearance_per_side: f64) -> Manifold {
+        let (segments, factor) = if self.hexagonal {
+            (6, 1.0 / (std::f64::consts::PI / 6.0).cos())
+        } else {
+            (64, 1.0)
+        };
+        let radius = (self.diameter * 0.5 + clearance_per_side) * factor;
+        Manifold::cylinder(height, radius, radius, segments, false)
+    }
+
     pub(crate) fn validate(self) -> Result<()> {
         let range = |value: f64, min, max| (min..=max).contains(&value);
         if !range(self.diameter, 0.5, 100.0)
@@ -105,7 +115,7 @@ fn volume(solid: &Manifold) -> Result<f64> {
     Ok(value)
 }
 
-fn from_solid(solid: &Manifold) -> Result<Mesh> {
+pub(crate) fn from_solid(solid: &Manifold) -> Result<Mesh> {
     volume(solid)?;
     let (vertices, stride, indices) = solid.to_mesh_f64();
     let vertices = vertices
@@ -161,20 +171,12 @@ pub fn connect(
     let rotation = DQuat::from_rotation_arc(DVec3::Z, axis);
     let x = rotation * DVec3::X;
     let y = rotation * DVec3::Y;
-    let segments = if spec.hexagonal { 6 } else { 64 };
-    let prism = |start: f64, end: f64, radius: f64| {
+    let prism = |start: f64, end: f64, clearance: f64| {
         let origin = center + axis * start;
-        Manifold::cylinder(end - start, radius, radius, segments, false).transform(&[
+        spec.gauge(end - start, clearance).transform(&[
             x.x, x.y, x.z, y.x, y.y, y.z, axis.x, axis.y, axis.z, origin.x, origin.y, origin.z,
         ])
     };
-    let circumradius_factor = if spec.hexagonal {
-        1.0 / (std::f64::consts::PI / 6.0).cos()
-    } else {
-        1.0
-    };
-    let radius = spec.diameter * 0.5 * circumradius_factor;
-    let socket_radius = radius + spec.radial_clearance * circumradius_factor;
     let root = spec.length.min(1.0) * 0.5;
     let depth = spec.length + spec.axial_clearance;
     let contains = |host: &Manifold, gauge: Manifold| -> Result<bool> {
@@ -183,23 +185,18 @@ pub fn connect(
         intersection.status()?;
         Ok((intersection.volume() - expected).abs() <= expected * 1e-7)
     };
-    if !contains(
-        &pin_side,
-        prism(-root, 0.0, radius + spec.wall * circumradius_factor),
-    )? || !contains(
-        &socket_side,
-        prism(
-            0.0,
-            depth + spec.wall,
-            socket_radius + spec.wall * circumradius_factor,
-        ),
-    )? {
+    if !contains(&pin_side, prism(-root, 0.0, spec.wall))?
+        || !contains(
+            &socket_side,
+            prism(0.0, depth + spec.wall, spec.radial_clearance + spec.wall),
+        )?
+    {
         return Err(Error::Invalid(
             "The connector does not fit here with the required wall thickness",
         ));
     }
-    let pin = pin_side.union(&prism(-root, spec.length, radius));
-    let socket = socket_side.difference(&prism(-root, depth, socket_radius));
+    let pin = pin_side.union(&prism(-root, spec.length, 0.0));
+    let socket = socket_side.difference(&prism(-root, depth, spec.radial_clearance));
     if pin.decompose().len() != pin_side.decompose().len()
         || socket.decompose().len() != socket_side.decompose().len()
         || volume(&pin)? <= pin_side.volume()

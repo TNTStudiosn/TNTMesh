@@ -15,6 +15,8 @@ TNTMesh is a free, open-source desktop editor by TNTStudios for preparing 3D mod
 
 Right-drag to orbit, middle-drag to pan, and scroll to zoom. The viewport toolbar provides front, right, top and isometric views.
 
+Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
+
 This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Each cut supports one cylindrical or hexagonal connector. The print-volume check compares model bounds with the nominal printer volume. Physical fit depends on the printer, material and process settings.
 
 ## Build from source

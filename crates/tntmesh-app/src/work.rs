@@ -12,6 +12,7 @@ pub enum Job {
     Export,
     Cut,
     Connector,
+    Calibration,
     Validate,
 }
 

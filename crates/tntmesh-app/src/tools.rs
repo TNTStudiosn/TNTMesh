@@ -1,6 +1,8 @@
 use eframe::egui::{self, Color32, Key, RichText};
 use glam::DVec3;
-use tntmesh_core::{Connector, Plane, Printer, Transform, stl, validate_solid};
+use tntmesh_core::{
+    Connector, Plane, Printer, Transform, calibration::Key as CalibrationKey, stl, validate_solid,
+};
 
 use crate::{
     app::{App, Lang, Tool},
@@ -15,6 +17,7 @@ impl App {
             Tool::Cut => self.t("Straight cut", "Corte recto"),
             Tool::Connect => self.t("Pin and socket", "Espiga y cavidad"),
             Tool::Inspect => self.t("Print check", "Revisión de impresión"),
+            Tool::Calibration => return,
         };
         ui.heading(tool_name);
         ui.add_space(6.);
@@ -52,6 +55,7 @@ impl App {
                 Tool::Cut => self.cut_controls(ui, id),
                 Tool::Connect => self.connector_controls(ui, id),
                 Tool::Inspect => self.inspect_controls(ui),
+                Tool::Calibration => return,
             }
             ui.separator();
         }
@@ -226,7 +230,40 @@ impl App {
             ui.selectable_value(&mut spec.hexagonal, false, lang.t("Round", "Circular"));
             ui.selectable_value(&mut spec.hexagonal, true, lang.t("Hex", "Hexagonal"));
         });
-        connector_measures(ui, spec, lang);
+        connector_dimensions(ui, spec, lang);
+        let key = (plane.normal.z.abs() >= 0.99985)
+            .then(|| CalibrationKey::vertical(self.project.printer, &self.project.material, *spec))
+            .flatten();
+        let measured = key
+            .as_ref()
+            .and_then(|key| self.measurements.clearance(key));
+        if key != self.fit_key {
+            self.fit_key = key;
+            spec.radial_clearance =
+                measured.unwrap_or_else(|| Connector::default().radial_clearance);
+        }
+        measure(
+            ui,
+            lang.t("Clearance per side", "Holgura por lado"),
+            &mut spec.radial_clearance,
+            0.0..=5.0,
+        );
+        if let Some(clearance) = measured {
+            ui.weak(format!(
+                "{} · {} · {clearance:.2} mm",
+                lang.t("Calibrated", "Calibrado"),
+                self.project.material
+            ));
+            if (spec.radial_clearance - clearance).abs() > 1.0e-8
+                && ui
+                    .small_button(lang.t("Use measured clearance", "Usar holgura medida"))
+                    .clicked()
+            {
+                spec.radial_clearance = clearance;
+            }
+        } else {
+            ui.weak(lang.t("Estimated clearance", "Holgura estimada"));
+        }
         if ui
             .button(lang.t("Use center of cut", "Usar el centro del corte"))
             .clicked()
@@ -369,7 +406,9 @@ fn file_stem(name: &str) -> String {
 
 fn submit(ui: &mut egui::Ui, label: &str) -> bool {
     ui.button(label).clicked()
-        || ui.input(|i| i.key_pressed(Key::Enter)) && !ui.ctx().wants_keyboard_input()
+        || ui.is_enabled()
+            && ui.input(|i| i.key_pressed(Key::Enter))
+            && !ui.ctx().wants_keyboard_input()
 }
 
 fn vector_inputs(
@@ -390,7 +429,7 @@ fn vector_inputs(
     });
 }
 
-fn measure(
+pub(crate) fn measure(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut f64,
@@ -402,6 +441,7 @@ fn measure(
             egui::DragValue::new(value)
                 .range(range)
                 .speed(0.05)
+                .max_decimals(2)
                 .suffix(" mm"),
         )
         .changed()
@@ -409,7 +449,7 @@ fn measure(
     .inner
 }
 
-fn connector_measures(ui: &mut egui::Ui, spec: &mut Connector, lang: Lang) {
+fn connector_dimensions(ui: &mut egui::Ui, spec: &mut Connector, lang: Lang) {
     let width = if spec.hexagonal {
         lang.t("Across flats", "Entre caras")
     } else {
@@ -421,12 +461,6 @@ fn connector_measures(ui: &mut egui::Ui, spec: &mut Connector, lang: Lang) {
         lang.t("Pin length", "Largo de espiga"),
         &mut spec.length,
         0.5..=100.0,
-    );
-    measure(
-        ui,
-        lang.t("Clearance per side", "Holgura por lado"),
-        &mut spec.radial_clearance,
-        0.0..=5.0,
     );
     ui.collapsing(lang.t("Advanced", "Avanzado"), |ui| {
         measure(

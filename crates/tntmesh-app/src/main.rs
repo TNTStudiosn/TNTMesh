@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod calibration;
 mod render;
 mod tools;
 mod work;

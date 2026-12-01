@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added printable vertical calibration kits with a reference pin and labeled sockets.
+- Added local fit measurements by printer, material and connector dimensions. Matching vertical connectors use the measured clearance by default.
+
 ## 0.1.0-alpha.1
 
 - Added the native Windows desktop editor with English and Mexican Spanish UI.

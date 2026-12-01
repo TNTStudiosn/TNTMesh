@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod calibration;
 mod geometry;
 mod model;
 mod project;

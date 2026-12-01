@@ -4,9 +4,11 @@ use eframe::egui::{
     self, Align, Color32, Frame, Key, Layout, Modifiers, Pos2, Rect, RichText, Stroke, Vec2,
 };
 use glam::DVec3;
+use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
 use tntmesh_core::{Bounds, Connector, Object, Plane, Project, stl};
 
 use crate::{
+    calibration::Lab,
     render::{self, Camera},
     work::{Job, Outcome, Worker},
 };
@@ -40,6 +42,7 @@ pub enum Tool {
     Cut,
     Connect,
     Inspect,
+    Calibration,
 }
 
 #[derive(Clone, Copy)]
@@ -72,6 +75,10 @@ pub struct App {
     pub cut_offset: f64,
     pub connector: Connector,
     pub connector_at: Option<DVec3>,
+    pub fit_key: Option<CalibrationKey>,
+    pub measurements: Measurements,
+    pub measurements_changed: bool,
+    pub lab: Lab,
     pub validation: Vec<(String, tntmesh_core::Result<f64>)>,
     pub scale_height: f64,
     pub busy: Option<Worker>,
@@ -111,6 +118,13 @@ impl App {
             cut_offset: 0.0,
             connector: Connector::default(),
             connector_at: None,
+            fit_key: None,
+            measurements: context
+                .storage
+                .and_then(|storage| eframe::get_value(storage, "calibrations-v1"))
+                .unwrap_or_default(),
+            measurements_changed: false,
+            lab: Lab::default(),
             validation: Vec::new(),
             scale_height: 120.0,
             busy: None,
@@ -333,6 +347,13 @@ impl App {
 
     pub fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
+        self.fit_key = None;
+        if tool == Tool::Calibration {
+            self.lab.printer = self.project.printer;
+            if !self.project.material.is_empty() {
+                self.lab.material.clone_from(&self.project.material);
+            }
+        }
         self.cut = None;
         self.drag_start = None;
         self.connector_at = None;
@@ -597,10 +618,14 @@ impl App {
                 (Tool::Cut, self.t("Cut", "Cortar")),
                 (Tool::Connect, self.t("Connector", "Conector")),
                 (Tool::Inspect, self.t("Inspect", "Inspeccionar")),
+                (
+                    Tool::Calibration,
+                    self.t("Calibration Lab", "Laboratorio de calibración"),
+                ),
             ] {
                 if ui
                     .add_enabled(
-                        self.selected.is_some() || tool == Tool::Select,
+                        self.selected.is_some() || matches!(tool, Tool::Select | Tool::Calibration),
                         egui::Button::selectable(self.tool == tool, label),
                     )
                     .clicked()
@@ -931,6 +956,10 @@ impl App {
                         self.t("Building pin and socket…", "Creando espiga y cavidad…")
                     }
                     Job::Validate => self.t("Checking solids…", "Validando sólidos…"),
+                    Job::Calibration => self.t(
+                        "Building calibration samples…",
+                        "Generando muestras de calibración…",
+                    ),
                 });
             } else if !self.notice.0.is_empty() {
                 let status = RichText::new(&self.notice.0);
@@ -995,9 +1024,10 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("lang", self.t("en", "es-MX").to_owned());
         storage.set_string("light", self.light.to_string());
+        eframe::set_value(storage, "calibrations-v1", &self.measurements);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.collect(ctx);
         self.handle_input(ctx);
         let enabled = self.busy.is_none();
@@ -1010,6 +1040,24 @@ impl eframe::App for App {
         egui::TopBottomPanel::bottom("status")
             .frame(Frame::side_top_panel(&ctx.style()).inner_margin(10.))
             .show(ctx, |ui| self.status(ui));
+        if self.tool == Tool::Calibration {
+            egui::CentralPanel::default()
+                .frame(Frame::central_panel(&ctx.style()).inner_margin(24.0))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_enabled_ui(enabled, |ui| self.calibration_lab(ui))
+                    });
+                });
+            if self.measurements_changed
+                && let Some(storage) = frame.storage_mut()
+            {
+                eframe::set_value(storage, "calibrations-v1", &self.measurements);
+                storage.flush();
+                self.measurements_changed = false;
+            }
+            self.unsaved_dialog(ctx);
+            return;
+        }
         if !compact {
             egui::SidePanel::left("models")
                 .exact_width(182.)

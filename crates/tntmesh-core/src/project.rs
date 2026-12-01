@@ -76,6 +76,8 @@ pub struct Joint {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     pub printer: Printer,
+    #[serde(default)]
+    pub material: String,
     pub objects: Vec<Object>,
     pub joints: Vec<Joint>,
     next_id: u64,
@@ -209,6 +211,11 @@ impl Project {
     }
 
     fn validate(&self) -> Result<()> {
+        if self.material.chars().count() > 80 || self.material.chars().any(char::is_control) {
+            return Err(Error::Invalid(
+                "The project contains an invalid material name",
+            ));
+        }
         if self.objects.len() > MAX_OBJECTS || self.joints.len() > self.objects.len() / 2 {
             return Err(Error::Invalid("The project has too many objects or joints"));
         }
