@@ -1,0 +1,24 @@
+#![forbid(unsafe_code)]
+
+mod geometry;
+mod model;
+mod project;
+pub mod stl;
+
+pub use geometry::{Connector, Plane, connect, example_figure, split, validate_solid};
+pub use model::{Bounds, Mesh, Transform};
+pub use project::{Joint, Object, Printer, Project, load, save};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("File I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Project data: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("The solid could not be processed: {0}")]
+    Geometry(#[from] manifold_csg::CsgError),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

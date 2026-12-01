@@ -1,0 +1,446 @@
+use std::{collections::HashMap, sync::Arc};
+
+use bytemuck::{Pod, Zeroable};
+use eframe::{
+    egui::{self, Color32, Pos2, Rect, Stroke, Vec2},
+    egui_wgpu,
+};
+use glam::{DMat4, DVec3, DVec4};
+use tntmesh_core::{Bounds, Mesh, Object, Plane};
+use wgpu::util::DeviceExt as _;
+
+pub struct Camera {
+    target: DVec3,
+    radius: f64,
+    yaw: f64,
+    pitch: f64,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            target: DVec3::Z * 50.0,
+            radius: 100.0,
+            yaw: -1.05,
+            pitch: 0.52,
+        }
+    }
+}
+
+impl Camera {
+    pub fn fit(&mut self, bounds: Bounds) {
+        self.target = bounds.center();
+        self.radius = (bounds.size().length() * 0.58).max(0.1);
+    }
+
+    pub fn set_view(&mut self, yaw: f64, pitch: f64) {
+        self.yaw = yaw;
+        self.pitch = pitch;
+    }
+
+    pub fn orbit(&mut self, delta: Vec2) {
+        self.yaw -= f64::from(delta.x) * 0.008;
+        self.pitch = (self.pitch + f64::from(delta.y) * 0.008).clamp(-1.55, 1.55);
+    }
+
+    pub fn zoom(&mut self, delta: f32) {
+        self.radius = (self.radius * (-f64::from(delta) * 0.003).exp()).clamp(0.05, 2_000_000.0);
+    }
+
+    pub fn pan(&mut self, rect: Rect, delta: Vec2) {
+        self.target +=
+            self.world_at(rect, rect.center()) - self.world_at(rect, rect.center() + delta);
+    }
+
+    fn eye_direction(&self) -> DVec3 {
+        DVec3::new(
+            self.pitch.cos() * self.yaw.cos(),
+            self.pitch.cos() * self.yaw.sin(),
+            self.pitch.sin(),
+        )
+    }
+
+    fn matrix(&self, rect: Rect) -> DMat4 {
+        let aspect = f64::from((rect.width() / rect.height()).max(0.001));
+        let h = self.radius * (1.0 / aspect).max(1.0);
+        let w = h * aspect;
+        let far = (self.radius * 200.0).max(5000.0);
+        let view = DMat4::look_at_rh(self.target + self.eye_direction(), self.target, DVec3::Z);
+        DMat4::orthographic_rh(-w, w, -h, h, -far, far) * view
+    }
+
+    pub fn project(&self, rect: Rect, point: DVec3) -> Pos2 {
+        project(self.matrix(rect), rect, point)
+    }
+
+    fn world_at(&self, rect: Rect, point: Pos2) -> DVec3 {
+        let x = f64::from((point.x - rect.left()) / rect.width()) * 2.0 - 1.0;
+        let y = 1.0 - f64::from((point.y - rect.top()) / rect.height()) * 2.0;
+        let world = self.matrix(rect).inverse() * DVec4::new(x, y, 0.5, 1.0);
+        world.truncate()
+    }
+
+    pub fn line_plane(&self, rect: Rect, a: Pos2, b: Pos2) -> tntmesh_core::Result<Plane> {
+        let a = self.world_at(rect, a);
+        let b = self.world_at(rect, b);
+        Plane::through((b - a).cross(self.eye_direction()), a)
+    }
+
+    pub fn plane_point(&self, rect: Rect, pos: Pos2, plane: Plane, shift: DVec3) -> Option<DVec3> {
+        let origin = self.world_at(rect, pos) - shift;
+        let direction = self.eye_direction();
+        let divisor = plane.normal.dot(direction);
+        if divisor.abs() < 1e-4 {
+            return None;
+        }
+        Some(origin + direction * ((plane.offset - plane.normal.dot(origin)) / divisor))
+    }
+
+    pub fn pick<'a>(
+        &self,
+        rect: Rect,
+        pos: Pos2,
+        objects: impl Iterator<Item = (&'a Object, DVec3)>,
+    ) -> Option<u64> {
+        let direction = self.eye_direction();
+        let origin = self.world_at(rect, pos);
+        objects
+            .filter_map(|(object, shift)| {
+                let inverse = object.transform.rotation().inverse();
+                let from =
+                    inverse * (origin - object.transform.position - shift) / object.transform.scale;
+                let along = inverse * direction / object.transform.scale;
+                let vertices = object.mesh.vertices();
+                let distance = object
+                    .mesh
+                    .triangles()
+                    .iter()
+                    .filter_map(|face| {
+                        let [a, b, c] = face.map(|index| vertices[index as usize]);
+                        ray_triangle(from, along, a, b, c)
+                    })
+                    .max_by(f64::total_cmp)?;
+                Some((object.id, distance))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|value| value.0)
+    }
+}
+
+fn ray_triangle(origin: DVec3, ray: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+    let ab = b - a;
+    let ac = c - a;
+    let cross = ray.cross(ac);
+    let determinant = ab.dot(cross);
+    if determinant.abs() <= ab.length() * ac.length() * ray.length() * 1e-12 {
+        return None;
+    }
+    let inverse = determinant.recip();
+    let from = origin - a;
+    let u = from.dot(cross) * inverse;
+    let q = from.cross(ab);
+    let v = ray.dot(q) * inverse;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(ac.dot(q) * inverse)
+}
+
+fn project(matrix: DMat4, rect: Rect, point: DVec3) -> Pos2 {
+    let clip = matrix.transform_point3(point);
+    rect.center() + Vec2::new(clip.x as f32, -clip.y as f32) * rect.size() * 0.5
+}
+
+pub fn draw_bed(
+    painter: &egui::Painter,
+    rect: Rect,
+    camera: &Camera,
+    size: DVec3,
+    volume: bool,
+    light: bool,
+) {
+    let matrix = camera.matrix(rect);
+    let half = size * 0.5;
+    let (minor, major, fill) = if light {
+        (
+            Color32::from_rgb(193, 193, 194),
+            Color32::from_rgb(136, 136, 143),
+            Color32::from_rgb(225, 223, 222),
+        )
+    } else {
+        (
+            Color32::from_rgb(57, 56, 60),
+            Color32::from_rgb(106, 103, 109),
+            Color32::from_rgb(37, 35, 39),
+        )
+    };
+    let corners = [
+        (-half.x, -half.y),
+        (half.x, -half.y),
+        (half.x, half.y),
+        (-half.x, half.y),
+    ];
+    let polygon: Vec<_> = corners
+        .iter()
+        .map(|&(x, y)| project(matrix, rect, DVec3::new(x, y, 0.0)))
+        .collect();
+    painter.add(egui::Shape::convex_polygon(
+        polygon,
+        fill,
+        Stroke::new(1.0_f32, major),
+    ));
+    let line = |a, b, stroke| {
+        painter.line_segment([project(matrix, rect, a), project(matrix, rect, b)], stroke)
+    };
+    for i in 1..20 {
+        let x = size.x * (f64::from(i) / 20.0 - 0.5);
+        let y = size.y * (f64::from(i) / 20.0 - 0.5);
+        let stroke = Stroke::new(1.0_f32, if i == 10 { major } else { minor });
+        line(
+            DVec3::new(x, -half.y, 0.0),
+            DVec3::new(x, half.y, 0.0),
+            stroke,
+        );
+        line(
+            DVec3::new(-half.x, y, 0.0),
+            DVec3::new(half.x, y, 0.0),
+            stroke,
+        );
+    }
+    if volume {
+        for i in 0..4 {
+            let (x, y) = corners[i];
+            let (nx, ny) = corners[(i + 1) % 4];
+            let top = DVec3::new(x, y, size.z);
+            line(top, DVec3::new(nx, ny, size.z), Stroke::new(1.0_f32, major));
+            line(top, DVec3::new(x, y, 0.0), Stroke::new(1.0_f32, minor));
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DrawUniform {
+    mvp: [[f32; 4]; 4],
+    model: [[f32; 4]; 4],
+    tint: [f32; 4],
+}
+
+struct Draw {
+    id: u64,
+    mesh: Arc<Mesh>,
+    uniform: DrawUniform,
+}
+
+struct GpuMesh {
+    source: Arc<Mesh>,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+}
+
+struct Renderer {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    meshes: HashMap<u64, GpuMesh>,
+}
+
+pub fn init(state: &egui_wgpu::RenderState) {
+    let device = &state.device;
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("TNTMesh geometry"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("viewport.wgsl").into()),
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[&layout],
+        push_constant_ranges: &[],
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("TNTMesh viewport"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vertex"),
+            compilation_options: Default::default(),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            }],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fragment"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: state.target_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: true,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    });
+    state.renderer.write().callback_resources.insert(Renderer {
+        pipeline,
+        layout,
+        meshes: HashMap::new(),
+    });
+}
+
+pub fn paint_models<'a>(
+    painter: &egui::Painter,
+    rect: Rect,
+    camera: &Camera,
+    objects: impl Iterator<Item = (&'a Object, DVec3)>,
+    selected: Option<u64>,
+) {
+    let view = camera.matrix(rect);
+    let draws = objects
+        .map(|(object, shift)| {
+            let transform = object.transform;
+            let model = DMat4::from_scale_rotation_translation(
+                transform.scale,
+                transform.rotation(),
+                transform.position + shift,
+            );
+            let tint = if selected == Some(object.id) {
+                [0.96, 0.60, 0.36, 1.0]
+            } else if object.id % 2 == 0 {
+                [0.57, 0.69, 0.73, 1.0]
+            } else {
+                [0.73, 0.72, 0.70, 1.0]
+            };
+            Draw {
+                id: object.id,
+                mesh: Arc::clone(&object.mesh),
+                uniform: DrawUniform {
+                    mvp: (view * model).as_mat4().to_cols_array_2d(),
+                    model: model.as_mat4().to_cols_array_2d(),
+                    tint,
+                },
+            }
+        })
+        .collect();
+    painter.add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        RenderModels(draws),
+    ));
+}
+
+struct RenderModels(Vec<Draw>);
+
+impl egui_wgpu::CallbackTrait for RenderModels {
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _: &egui_wgpu::ScreenDescriptor,
+        _: &mut wgpu::CommandEncoder,
+        resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let Some(renderer) = resources.get_mut::<Renderer>() else {
+            return Vec::new();
+        };
+        renderer
+            .meshes
+            .retain(|id, _| self.0.iter().any(|draw| draw.id == *id));
+        for draw in &self.0 {
+            if renderer
+                .meshes
+                .get(&draw.id)
+                .is_none_or(|gpu| !Arc::ptr_eq(&gpu.source, &draw.mesh))
+            {
+                let positions: Vec<_> = draw
+                    .mesh
+                    .vertices()
+                    .iter()
+                    .map(|vertex| vertex.as_vec3().to_array())
+                    .collect();
+                let make_buffer = |contents, usage| {
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: None,
+                        contents,
+                        usage,
+                    })
+                };
+                let vertices =
+                    make_buffer(bytemuck::cast_slice(&positions), wgpu::BufferUsages::VERTEX);
+                let indices = make_buffer(
+                    bytemuck::cast_slice(draw.mesh.triangles()),
+                    wgpu::BufferUsages::INDEX,
+                );
+                let uniform = make_buffer(
+                    bytemuck::bytes_of(&draw.uniform),
+                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                );
+                let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &renderer.layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    }],
+                });
+                renderer.meshes.insert(
+                    draw.id,
+                    GpuMesh {
+                        source: Arc::clone(&draw.mesh),
+                        vertices,
+                        indices,
+                        uniform,
+                        bind,
+                    },
+                );
+            }
+            queue.write_buffer(
+                &renderer.meshes[&draw.id].uniform,
+                0,
+                bytemuck::bytes_of(&draw.uniform),
+            );
+        }
+        Vec::new()
+    }
+
+    fn paint(
+        &self,
+        _: egui::PaintCallbackInfo,
+        pass: &mut wgpu::RenderPass<'static>,
+        resources: &egui_wgpu::CallbackResources,
+    ) {
+        let Some(renderer) = resources.get::<Renderer>() else {
+            return;
+        };
+        pass.set_pipeline(&renderer.pipeline);
+        for draw in &self.0 {
+            let Some(gpu) = renderer.meshes.get(&draw.id) else {
+                continue;
+            };
+            pass.set_bind_group(0, &gpu.bind, &[]);
+            pass.set_vertex_buffer(0, gpu.vertices.slice(..));
+            pass.set_index_buffer(gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..(gpu.source.triangles().len() as u32 * 3), 0, 0..1);
+        }
+    }
+}

@@ -1,0 +1,28 @@
+# Development
+
+## Windows x64
+
+Use the MSVC Rust toolchain, Visual Studio Build Tools with Desktop development with C++, a Windows SDK, and CMake on `PATH`. CMake can be provided by Visual Studio. The shipped editor uses a wgpu graphics adapter.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --release -p tntmesh-app
+```
+
+The executable is `target/release/TNTMesh.exe`. To open a file from Explorer or a terminal, pass an STL or `.tntmesh` path as the first argument.
+
+## Architecture
+
+`tntmesh-core` contains geometry, transforms and file I/O. It can be built and tested without a window or GPU. It uses 64-bit geometry and shared immutable meshes for undo snapshots. `tntmesh-app` contains the editor, desktop dialogs, preferences, localization, background tasks and the GPU viewport.
+
+The preview uses [eframe and egui](https://docs.rs/eframe/0.33.3/eframe/) with [wgpu](https://docs.rs/wgpu/27.0.1/wgpu/). eframe provides input, native windowing, accessibility integration and render callbacks for custom drawing. [Iced](https://docs.rs/iced/) was evaluated for its message-based layout and task model. eframe is the initial choice for direct integration with the 3D viewport.
+
+The preview uses [Manifold](https://github.com/elalish/manifold) through its [Rust bindings](https://docs.rs/manifold-csg/0.4.2/manifold_csg/) for solid booleans and plane splits. It reports mesh topology errors and provides a 64-bit mesh interface. [Parry](https://docs.rs/parry3d-f64/) is a candidate for spatial queries and picking. A broader head-to-head benchmark and stress testing are pending. Current tests cover the selected kernel's cut, connector, STL and project round trip, including volume and dimensional conservation.
+
+The nominal build volumes come from the manufacturer. [Elegoo Mars 5 Ultra](https://www.elegoo.com/pages/elegoo-mars-5-series) · [Bambu Lab A1 mini](https://cdn1.bambulab.com/documentation/quick-start-f507128172bdf/Quick%20start%20guide%20-%20A1%20mini-EN.pdf)
+
+## File format
+
+The preview writes an eight-byte versioned header followed by zlib-compressed JSON. Projects store input and derived meshes, transforms, printer selection, and cut relationships. A same-directory temporary file is flushed before replacing the destination. Project loading bounds both on-disk and decompressed sizes and checks indices, dimensions, object IDs and relationships. The preview schema may change before 1.0.

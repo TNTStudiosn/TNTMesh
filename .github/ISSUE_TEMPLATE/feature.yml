@@ -1,0 +1,16 @@
+name: Feature request
+description: Describe an improvement to a 3D printing workflow
+title: "[Feature] "
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would make this workflow easier?
+    validations:
+      required: true

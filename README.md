@@ -1,0 +1,28 @@
+# TNTMesh
+
+TNTMesh is a free, open-source desktop editor by TNTStudios for preparing 3D models for resin and FDM printing. It runs locally and works offline.
+
+[Español (México)](README.es.md) · [Development](docs/development.md) · [Roadmap](ROADMAP.md)
+
+## Try the desktop preview
+
+1. Import a binary or ASCII STL. Coordinates are interpreted as millimeters. You can also try the included sample figure.
+2. Select a printer and inspect its build volume. Use **Transform** to set position, rotation, scale, or an exact target height.
+3. Choose **Cut** and drag a line in the viewport, or enter an axis and position. Apply the cut to generate two closed sides and preserve the source in the project.
+4. Choose **Connector** and click a cut surface, or use the cut center. Set the pin dimensions and clearance per side, then apply.
+5. Use **Inspect** to validate the visible solids. The assembly slider separates the pieces in the viewport while retaining their export positions.
+6. Save the self-contained `.tntmesh` project, or export the visible pieces as separate binary STL files for your slicer.
+
+Right-drag to orbit, middle-drag to pan, and scroll to zoom. The viewport toolbar provides front, right, top and isometric views.
+
+This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Each cut supports one cylindrical or hexagonal connector. The print-volume check compares model bounds with the nominal printer volume. Physical fit depends on the printer, material and process settings.
+
+## Build from source
+
+Install stable Rust, the MSVC C++ build tools, a Windows SDK and CMake. Then run:
+
+```powershell
+cargo run --locked --release -p tntmesh-app
+```
+
+The source is licensed under [GPL-3.0-or-later](LICENSE).

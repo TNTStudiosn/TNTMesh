@@ -1,0 +1,28 @@
+# TNTMesh
+
+TNTMesh es un editor de escritorio gratuito y de código abierto de TNTStudios para preparar modelos 3D para impresión en resina y FDM. Procesa los modelos de forma local y funciona sin conexión.
+
+[English](README.md) · [Desarrollo](docs/development.md) · [Hoja de ruta](ROADMAP.md)
+
+## Prueba la versión preliminar
+
+1. Importa un STL binario o ASCII. Las coordenadas se interpretan en milímetros. También puedes usar la figura de ejemplo incluida.
+2. Selecciona una impresora y revisa su volumen de impresión. En **Transformar** puedes ajustar la posición, rotación, escala o altura final.
+3. Abre **Cortar** y traza una línea en el visor, o indica un eje y una posición. Aplica el corte para obtener dos sólidos cerrados y conservar el modelo original en el proyecto.
+4. Abre **Conector** y haz clic en una cara del corte, o usa el centro. Ajusta las dimensiones y la holgura por lado, y aplica el conector.
+5. En **Inspeccionar**, valida los sólidos visibles. El deslizador de ensamblaje separa las piezas en pantalla y conserva su posición de exportación.
+6. Guarda el proyecto autocontenido `.tntmesh` o exporta las piezas como archivos STL binarios para abrirlas en tu slicer.
+
+Gira la vista con el botón derecho, desplázala con el botón central y usa la rueda para acercar o alejar. La barra del visor incluye vistas frontal, lateral derecha, superior e isométrica.
+
+Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. Cada corte admite un conector cilíndrico o hexagonal. La revisión dimensional usa el volumen nominal de la impresora. El ajuste físico depende de la impresora, el material y la configuración de impresión.
+
+## Compilar desde el código fuente
+
+Instala Rust estable, las herramientas C++ de MSVC, un SDK de Windows y CMake. Ejecuta:
+
+```powershell
+cargo run --locked --release -p tntmesh-app
+```
+
+El código fuente se distribuye con la licencia [GPL-3.0-or-later](LICENSE).

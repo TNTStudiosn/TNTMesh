@@ -1,0 +1,22 @@
+[package]
+name = "tntmesh-app"
+description = "TNTMesh native desktop application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "TNTMesh"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "persistence", "wgpu", "x11", "wayland"] }
+glam = "0.30"
+rfd = "0.17.2"
+tempfile = "3"
+tntmesh-core = { path = "../tntmesh-core" }
+wgpu = "27.0.1"

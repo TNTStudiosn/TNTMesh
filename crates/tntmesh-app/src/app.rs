@@ -1,0 +1,1113 @@
+use std::{path::PathBuf, sync::mpsc::TryRecvError};
+
+use eframe::egui::{
+    self, Align, Color32, Frame, Key, Layout, Modifiers, Pos2, Rect, RichText, Stroke, Vec2,
+};
+use glam::DVec3;
+use tntmesh_core::{Bounds, Connector, Object, Plane, Project, stl};
+
+use crate::{
+    render::{self, Camera},
+    work::{Job, Outcome, Worker},
+};
+
+const ORANGE: Color32 = Color32::from_rgb(255, 156, 99);
+const INK: Color32 = Color32::from_rgb(25, 23, 27);
+const PANEL: Color32 = Color32::from_rgb(31, 29, 34);
+const VIEW: Color32 = Color32::from_rgb(21, 20, 24);
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Lang {
+    #[default]
+    En,
+    Es,
+}
+
+impl Lang {
+    pub fn t<'a>(self, en: &'a str, es: &'a str) -> &'a str {
+        match self {
+            Self::En => en,
+            Self::Es => es,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Transform,
+    Cut,
+    Connect,
+    Inspect,
+}
+
+#[derive(Clone, Copy)]
+enum Next {
+    New,
+    Open,
+    Close,
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    project: Project,
+    selected: Option<u64>,
+    revision: u64,
+}
+
+pub struct App {
+    pub lang: Lang,
+    pub project: Project,
+    pub selected: Option<u64>,
+    pub selected_bounds: Option<Bounds>,
+    pub path: Option<PathBuf>,
+    pub tool: Tool,
+    pub camera: Camera,
+    pub volume_visible: bool,
+    pub light: bool,
+    pub explode: f64,
+    pub cut: Option<Plane>,
+    pub cut_axis: usize,
+    pub cut_offset: f64,
+    pub connector: Connector,
+    pub connector_at: Option<DVec3>,
+    pub validation: Vec<(String, tntmesh_core::Result<f64>)>,
+    pub scale_height: f64,
+    pub busy: Option<Worker>,
+    drag_start: Option<Pos2>,
+    notice: (String, bool),
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    revision: u64,
+    next_revision: u64,
+    saved_revision: u64,
+    pending: Option<Next>,
+    after_save: Option<Next>,
+    close_confirmed: bool,
+    compact_panels: bool,
+}
+
+impl App {
+    pub fn new(context: &eframe::CreationContext<'_>, input: Option<PathBuf>) -> Self {
+        let get = |key| context.storage.and_then(|storage| storage.get_string(key));
+        let mut app = Self {
+            lang: if get("lang").as_deref() == Some("es-MX") {
+                Lang::Es
+            } else {
+                Lang::En
+            },
+            light: get("light").as_deref() == Some("true"),
+            project: Project::default(),
+            selected: None,
+            selected_bounds: None,
+            path: None,
+            tool: Tool::Select,
+            camera: Camera::default(),
+            volume_visible: true,
+            explode: 0.0,
+            cut: None,
+            cut_axis: 2,
+            cut_offset: 0.0,
+            connector: Connector::default(),
+            connector_at: None,
+            validation: Vec::new(),
+            scale_height: 120.0,
+            busy: None,
+            drag_start: None,
+            notice: (String::new(), false),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            revision: 0,
+            next_revision: 0,
+            saved_revision: 0,
+            pending: None,
+            after_save: None,
+            close_confirmed: false,
+            compact_panels: false,
+        };
+        app.set_style(&context.egui_ctx);
+        if let Some(path) = input {
+            if path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("tntmesh"))
+            {
+                app.open_path(&context.egui_ctx, path);
+            } else {
+                app.import_paths(&context.egui_ctx, vec![path]);
+            }
+        }
+        app
+    }
+
+    fn set_style(&self, ctx: &egui::Context) {
+        let mut style = egui::Style {
+            visuals: if self.light {
+                egui::Visuals::light()
+            } else {
+                egui::Visuals::dark()
+            },
+            ..Default::default()
+        };
+        style.spacing.item_spacing = Vec2::new(8., 8.);
+        style.spacing.button_padding = Vec2::new(10., 6.);
+        if !self.light {
+            style.visuals.panel_fill = PANEL;
+            style.visuals.window_fill = PANEL;
+            style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(48, 45, 51);
+            style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(67, 60, 65);
+            style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(218, 213, 218);
+            style.visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ORANGE);
+            style.visuals.selection.bg_fill = Color32::from_rgb(106, 61, 39);
+            style.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        }
+        ctx.set_style(style);
+    }
+
+    pub fn t<'a>(&self, en: &'a str, es: &'a str) -> &'a str {
+        self.lang.t(en, es)
+    }
+
+    pub fn report(&mut self, text: impl Into<String>, error: bool) {
+        self.notice = (text.into(), error);
+    }
+
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        job: Job,
+        execute: impl FnOnce() -> tntmesh_core::Result<Outcome> + Send + 'static,
+    ) {
+        if self.busy.is_none() {
+            self.notice.0.clear();
+            self.busy = Some(Worker::start(ctx, job, execute));
+        }
+    }
+
+    fn collect(&mut self, ctx: &egui::Context) {
+        let Some(worker) = &self.busy else { return };
+        let result = match worker.inbox.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(tntmesh_core::Error::Invalid(
+                "The background task stopped unexpectedly",
+            )),
+        };
+        let job = worker.job;
+        self.busy = None;
+        match result {
+            Ok(Outcome::Edited(project, selected, fit)) => {
+                self.replace(project, selected);
+                if fit {
+                    self.fit()
+                }
+                let message = match job {
+                    Job::Import | Job::Example => self.t("Model loaded", "Modelo cargado"),
+                    Job::Cut => self.t("Cut complete · 2 pieces", "Corte completo · 2 piezas"),
+                    Job::Connector => self.t("Pin and socket created", "Espiga y cavidad creadas"),
+                    _ => "",
+                };
+                if matches!(job, Job::Cut | Job::Connector) {
+                    self.set_tool(Tool::Inspect);
+                }
+                self.report(message, false);
+            }
+            Ok(Outcome::Opened(project, path)) => {
+                let selected = project
+                    .objects
+                    .iter()
+                    .find(|item| item.visible)
+                    .map(|item| item.id);
+                self.reset_document(project, Some(path));
+                self.select(selected);
+                self.fit();
+                self.report(self.t("Project opened", "Proyecto abierto"), false);
+            }
+            Ok(Outcome::Saved(path)) => {
+                self.report(
+                    format!("{} · {}", self.t("Saved", "Guardado"), path.display()),
+                    false,
+                );
+                self.path = Some(path);
+                self.saved_revision = self.revision;
+                if let Some(next) = self.after_save.take() {
+                    self.execute_next(ctx, next);
+                }
+            }
+            Ok(Outcome::Exported(path)) => {
+                self.report(
+                    format!("{} · {}", self.t("Exported", "Exportado"), path.display()),
+                    false,
+                );
+            }
+            Ok(Outcome::Validated(results)) => {
+                self.validation = results;
+                self.report(self.t("Validation complete", "Validación completa"), false);
+            }
+            Err(error) => {
+                self.after_save = None;
+                self.report(
+                    format!(
+                        "{} · {error}",
+                        self.t("Operation failed", "La operación falló")
+                    ),
+                    true,
+                );
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            project: self.project.clone(),
+            selected: self.selected,
+            revision: self.revision,
+        }
+    }
+
+    pub fn replace(&mut self, project: Project, selected: Option<u64>) {
+        if self.undo.len() == 24 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.snapshot());
+        self.redo.clear();
+        self.project = project;
+        self.next_revision += 1;
+        self.revision = self.next_revision;
+        self.validation.clear();
+        self.select(selected);
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.project = snapshot.project;
+        self.revision = snapshot.revision;
+        self.select(snapshot.selected);
+        self.validation.clear();
+    }
+
+    fn undo(&mut self) {
+        if let Some(previous) = self.undo.pop() {
+            self.redo.push(self.snapshot());
+            self.restore(previous);
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.redo.pop() {
+            self.undo.push(self.snapshot());
+            self.restore(next);
+        }
+    }
+
+    fn reset_document(&mut self, project: Project, path: Option<PathBuf>) {
+        self.project = project;
+        self.path = path;
+        self.selected = None;
+        self.selected_bounds = None;
+        self.undo.clear();
+        self.redo.clear();
+        self.validation.clear();
+        self.revision = 0;
+        self.saved_revision = 0;
+        self.explode = 0.0;
+        self.camera = Camera::default();
+        self.set_tool(Tool::Select);
+    }
+
+    pub fn select(&mut self, id: Option<u64>) {
+        self.selected =
+            id.filter(|&id| self.project.object(id).is_some_and(|object| object.visible));
+        self.selected_bounds = self
+            .selected
+            .and_then(|id| self.project.object(id))
+            .map(Object::bounds);
+        self.cut = None;
+        self.connector_at = None;
+        if let Some(bounds) = self.selected_bounds {
+            self.cut_offset = bounds.center()[self.cut_axis];
+        }
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.cut = None;
+        self.drag_start = None;
+        self.connector_at = None;
+    }
+
+    pub fn fit(&mut self) {
+        let bounds = self
+            .visible_objects()
+            .map(|(object, shift)| {
+                let bounds = object.bounds();
+                Bounds {
+                    min: bounds.min + shift,
+                    max: bounds.max + shift,
+                }
+            })
+            .reduce(Bounds::union);
+        if let Some(bounds) = bounds {
+            self.camera.fit(bounds);
+        }
+    }
+
+    pub fn shift(&self, id: u64) -> DVec3 {
+        if self.explode == 0.0 {
+            return DVec3::ZERO;
+        }
+        self.project
+            .joints
+            .iter()
+            .find_map(|joint| {
+                joint
+                    .pieces
+                    .iter()
+                    .position(|&piece| id == piece)
+                    .map(|side| {
+                        joint.plane.normal * self.explode * if side == 0 { 1.0 } else { -1.0 }
+                    })
+            })
+            .unwrap_or_default()
+    }
+
+    fn import_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(paths) = rfd::FileDialog::new()
+            .add_filter("STL", &["stl"])
+            .pick_files()
+        {
+            self.import_paths(ctx, paths);
+        }
+    }
+
+    fn import_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        let mut project = self.project.clone();
+        self.start(ctx, Job::Import, move || {
+            let mut selected = None;
+            for path in paths {
+                let name = path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("STL")
+                    .to_owned();
+                selected = Some(project.add(name, stl::read(&path)?, true)?);
+            }
+            Ok(Outcome::Edited(project, selected, true))
+        });
+    }
+
+    fn open_path(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.start(ctx, Job::Open, move || {
+            Ok(Outcome::Opened(tntmesh_core::load(&path)?, path))
+        });
+    }
+
+    fn save_dialog(&mut self, ctx: &egui::Context, save_as: bool) -> bool {
+        let path = if save_as { None } else { self.path.clone() }.or_else(|| {
+            rfd::FileDialog::new()
+                .add_filter("TNTMesh", &["tntmesh"])
+                .set_file_name("Project.tntmesh")
+                .save_file()
+        });
+        let Some(path) = path else { return false };
+        let project = self.project.clone();
+        self.start(ctx, Job::Save, move || {
+            tntmesh_core::save(&path, &project)?;
+            Ok(Outcome::Saved(path))
+        });
+        true
+    }
+
+    fn request_next(&mut self, ctx: &egui::Context, next: Next) {
+        if self.busy.is_some() {
+            return;
+        }
+        if self.revision != self.saved_revision {
+            self.pending = Some(next);
+        } else {
+            self.execute_next(ctx, next);
+        }
+    }
+
+    fn execute_next(&mut self, ctx: &egui::Context, next: Next) {
+        match next {
+            Next::New => {
+                self.reset_document(Project::default(), None);
+                self.notice.0.clear();
+            }
+            Next::Open => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("TNTMesh", &["tntmesh"])
+                    .pick_file()
+                {
+                    self.open_path(ctx, path);
+                }
+            }
+            Next::Close => {
+                self.close_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.close_confirmed
+            && (self.busy.is_some() || self.revision != self.saved_revision)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.busy.is_some() {
+                self.report(
+                    self.t(
+                        "Wait for the current operation before closing.",
+                        "Espera a que termine la operación antes de cerrar.",
+                    ),
+                    true,
+                );
+            } else {
+                self.request_next(ctx, Next::Close);
+            }
+        }
+        if self.busy.is_some() || self.pending.is_some() {
+            return;
+        }
+        let files = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect::<Vec<_>>()
+        });
+        if !files.is_empty() {
+            self.import_paths(ctx, files);
+        }
+        let shortcut = |key| ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, key));
+        if shortcut(Key::I) {
+            self.import_dialog(ctx);
+        }
+        if shortcut(Key::O) {
+            self.request_next(ctx, Next::Open);
+        }
+        if shortcut(Key::N) {
+            self.request_next(ctx, Next::New);
+        }
+        if shortcut(Key::S) {
+            self.save_dialog(ctx, false);
+        }
+        if !ctx.wants_keyboard_input() {
+            if shortcut(Key::Z) {
+                self.undo();
+            }
+            if shortcut(Key::Y) {
+                self.redo();
+            }
+            if ctx.input(|i| i.key_pressed(Key::F)) {
+                self.fit();
+            }
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.set_tool(Tool::Select);
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal_wrapped(|ui| {
+            let (mark, _) = ui.allocate_exact_size(Vec2::splat(26.), egui::Sense::hover());
+            draw_mark(ui.painter(), mark);
+            ui.label(RichText::new("TNTMesh").size(21.).strong());
+            ui.separator();
+            ui.menu_button(self.t("Project", "Proyecto"), |ui| {
+                if ui.button(self.t("New project", "Nuevo proyecto")).clicked() {
+                    self.request_next(&ctx, Next::New);
+                    ui.close();
+                }
+                if ui
+                    .button(self.t("Open project…", "Abrir proyecto…"))
+                    .clicked()
+                {
+                    self.request_next(&ctx, Next::Open);
+                    ui.close();
+                }
+                if ui.button(self.t("Save as…", "Guardar como…")).clicked() {
+                    self.save_dialog(&ctx, true);
+                    ui.close();
+                }
+            });
+            let primary = egui::Button::new(
+                RichText::new(self.t("Import STL", "Importar STL"))
+                    .color(INK)
+                    .strong(),
+            )
+            .fill(ORANGE);
+            if ui.add(primary).on_hover_text("Ctrl+I").clicked() {
+                self.import_dialog(&ctx);
+            }
+            if ui
+                .button(self.t("Save", "Guardar"))
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
+                self.save_dialog(&ctx, false);
+            }
+            if ui
+                .add_enabled(
+                    !self.undo.is_empty(),
+                    egui::Button::new(self.t("Undo", "Deshacer")),
+                )
+                .clicked()
+            {
+                self.undo();
+            }
+            if ui
+                .add_enabled(
+                    !self.redo.is_empty(),
+                    egui::Button::new(self.t("Redo", "Rehacer")),
+                )
+                .clicked()
+            {
+                self.redo();
+            }
+            ui.separator();
+            let before = (self.lang, self.light);
+            ui.menu_button(self.t("Settings", "Ajustes"), |ui| {
+                ui.selectable_value(&mut self.lang, Lang::En, "English");
+                ui.selectable_value(&mut self.lang, Lang::Es, "Español (México)");
+                ui.separator();
+                let light_label = self.t("Light appearance", "Apariencia clara");
+                ui.checkbox(&mut self.light, light_label);
+            });
+            if before.1 != self.light {
+                self.set_style(&ctx);
+            }
+            if ctx.content_rect().width() < 1000.0 {
+                ui.toggle_value(
+                    &mut self.compact_panels,
+                    self.lang.t("Inspector", "Inspector"),
+                );
+            }
+        });
+        ui.add_space(5.);
+        ui.horizontal_wrapped(|ui| {
+            for (tool, label) in [
+                (Tool::Select, self.t("Select", "Seleccionar")),
+                (Tool::Transform, self.t("Transform", "Transformar")),
+                (Tool::Cut, self.t("Cut", "Cortar")),
+                (Tool::Connect, self.t("Connector", "Conector")),
+                (Tool::Inspect, self.t("Inspect", "Inspeccionar")),
+            ] {
+                if ui
+                    .add_enabled(
+                        self.selected.is_some() || tool == Tool::Select,
+                        egui::Button::selectable(self.tool == tool, label),
+                    )
+                    .clicked()
+                {
+                    self.set_tool(tool);
+                    if tool != Tool::Select {
+                        self.compact_panels = true;
+                    }
+                }
+            }
+            if ui
+                .add_enabled(
+                    self.project.objects.iter().any(|item| item.visible),
+                    egui::Button::new(self.t("Export STL", "Exportar STL")),
+                )
+                .clicked()
+            {
+                self.export_dialog(&ctx, false);
+            }
+        });
+    }
+
+    fn outliner(&mut self, ui: &mut egui::Ui) {
+        ui.heading(self.t("Models", "Modelos"));
+        ui.add_space(5.);
+        if self.project.objects.is_empty() {
+            ui.label(
+                RichText::new(self.t("Import an STL to start.", "Importa un STL para empezar."))
+                    .weak(),
+            );
+            return;
+        }
+        let mut selected = self.selected;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for item in self.project.objects.iter().rev() {
+                if item.visible {
+                    if ui
+                        .selectable_label(selected == Some(item.id), &item.name)
+                        .clicked()
+                    {
+                        selected = Some(item.id);
+                    }
+                } else {
+                    ui.label(
+                        RichText::new(format!("{} · {}", item.name, self.t("Source", "Original")))
+                            .weak(),
+                    )
+                    .on_hover_text(self.t(
+                        "The original geometry is kept in this project.",
+                        "El proyecto conserva la geometría original.",
+                    ));
+                }
+            }
+        });
+        if selected != self.selected {
+            self.select(selected);
+        }
+    }
+
+    fn visible_objects(&self) -> impl Iterator<Item = (&Object, DVec3)> {
+        self.project
+            .objects
+            .iter()
+            .filter(|object| object.visible)
+            .map(|object| (object, self.shift(object.id)))
+    }
+
+    fn viewport(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (name, yaw, pitch) in [
+                (self.t("Isometric", "Isométrica"), -1.05, 0.52),
+                (self.t("Front", "Frente"), -std::f64::consts::FRAC_PI_2, 0.0),
+                (self.t("Right", "Derecha"), 0.0, 0.0),
+                (
+                    self.t("Top", "Superior"),
+                    -std::f64::consts::FRAC_PI_2,
+                    1.569,
+                ),
+            ] {
+                if ui.small_button(name).clicked() {
+                    self.camera.set_view(yaw, pitch);
+                }
+            }
+            if ui
+                .small_button(self.t("Fit view", "Ajustar vista"))
+                .on_hover_text("F")
+                .clicked()
+            {
+                self.fit();
+            }
+        });
+        if self.project.objects.is_empty() {
+            self.welcome(ui);
+            return;
+        }
+        let size = ui.available_size().max(Vec2::splat(12.));
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        let rotation = egui::PointerButton::Secondary;
+        let middle = egui::PointerButton::Middle;
+        let left = egui::PointerButton::Primary;
+        let delta = response.drag_motion();
+        if response.dragged_by(rotation) {
+            self.camera.orbit(delta);
+        }
+        if response.dragged_by(middle) {
+            self.camera.pan(rect, delta);
+        }
+        if response.hovered() {
+            let wheel = ui.input(|input| input.smooth_scroll_delta.y);
+            if wheel != 0. {
+                self.camera.zoom(wheel);
+            }
+        }
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(
+            rect,
+            7.,
+            if self.light {
+                Color32::from_rgb(241, 240, 241)
+            } else {
+                VIEW
+            },
+        );
+        render::draw_bed(
+            &painter,
+            rect,
+            &self.camera,
+            self.project.printer.size(),
+            self.volume_visible,
+            self.light,
+        );
+        render::paint_models(
+            &painter,
+            rect,
+            &self.camera,
+            self.visible_objects(),
+            self.selected,
+        );
+        if self.busy.is_some() {
+            return;
+        }
+        if self.tool == Tool::Cut {
+            if response.drag_started_by(left) {
+                self.drag_start = ui.input(|i| i.pointer.press_origin());
+            }
+            if let (Some(start), Some(end)) = (self.drag_start, response.interact_pointer_pos()) {
+                let end = rect.clamp(end);
+                painter.line_segment([start, end], Stroke::new(2.0_f32, ORANGE));
+                painter.circle_filled(start, 4., ORANGE);
+                painter.circle_filled(end, 4., ORANGE);
+                if response.drag_stopped_by(left) {
+                    self.drag_start = None;
+                    if start.distance(end) >= 8. {
+                        self.cut = self.camera.line_plane(rect, start, end).ok();
+                    }
+                }
+            }
+            if response.drag_stopped_by(left) {
+                self.drag_start = None;
+            }
+            if let (Some(plane), Some(bounds)) = (self.cut, self.selected_bounds) {
+                let center = plane.project(bounds.center());
+                let corner = plane.normal.any_orthonormal_vector() * bounds.size().length() * 0.42;
+                let second = plane.normal.cross(corner);
+                let points = [
+                    center + corner + second,
+                    center - corner + second,
+                    center - corner - second,
+                    center + corner - second,
+                ];
+                let mut outline = points.map(|point| self.camera.project(rect, point));
+                let first_edge = outline[1] - outline[0];
+                let second_edge = outline[3] - outline[0];
+                let area = first_edge.x * second_edge.y - first_edge.y * second_edge.x;
+                if area.abs() < 8.0 {
+                    let a = self.camera.project(rect, center);
+                    let direction = (outline[0] - outline[1]).normalized();
+                    let alternate = (outline[0] - outline[3]).normalized();
+                    let direction =
+                        if outline[0].distance(outline[1]) > outline[0].distance(outline[3]) {
+                            direction
+                        } else {
+                            alternate
+                        };
+                    let extent = outline
+                        .iter()
+                        .map(|point| (*point - a).dot(direction).abs())
+                        .fold(0.0_f32, f32::max);
+                    painter.line_segment(
+                        [a - direction * extent, a + direction * extent],
+                        Stroke::new(2.0_f32, ORANGE),
+                    );
+                } else {
+                    if area < 0.0 {
+                        outline.reverse();
+                    }
+                    painter.add(egui::Shape::convex_polygon(
+                        outline.to_vec(),
+                        Color32::from_rgba_unmultiplied(255, 156, 99, 25),
+                        Stroke::new(1.0_f32, ORANGE),
+                    ));
+                }
+            }
+        }
+        if self.tool == Tool::Connect {
+            if let Some(id) = self.selected
+                && let Some(joint) = self
+                    .project
+                    .joints
+                    .iter()
+                    .find(|joint| joint.pieces.contains(&id))
+            {
+                let shift = self.shift(id);
+                if response.clicked_by(left)
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    self.connector_at = self.camera.plane_point(rect, pos, joint.plane, shift);
+                    if self.connector_at.is_none() {
+                        self.report(
+                            self.t(
+                                "Rotate the view to face the cut surface.",
+                                "Gira la vista hacia la superficie del corte.",
+                            ),
+                            true,
+                        );
+                    }
+                }
+                if let Some(point) = self.connector_at {
+                    let center = self.camera.project(rect, point + shift);
+                    painter.circle_stroke(center, 9., Stroke::new(2.0_f32, ORANGE));
+                    painter.circle_filled(center, 2., ORANGE);
+                }
+            }
+        } else if self.tool != Tool::Cut
+            && response.clicked_by(left)
+            && let Some(point) = response.interact_pointer_pos()
+        {
+            let selected = self.camera.pick(rect, point, self.visible_objects());
+            self.select(selected);
+        }
+    }
+
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let fill = if self.light {
+            Color32::from_gray(242)
+        } else {
+            VIEW
+        };
+        Frame::new()
+            .fill(fill)
+            .corner_radius(8.)
+            .inner_margin(28.)
+            .show(ui, |ui| {
+                ui.set_min_height((ui.available_height() - 56.).max(170.));
+                ui.set_width(ui.available_width());
+                ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                    ui.add_space((ui.available_height() * 0.24).clamp(8., 135.));
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(62.), egui::Sense::hover());
+                    draw_mark(ui.painter(), rect);
+                    ui.add_space(8.);
+                    ui.heading(
+                        RichText::new(self.t(
+                            "Prepare a model for printing",
+                            "Prepara un modelo para impresión",
+                        ))
+                        .size(27.)
+                        .strong(),
+                    );
+                    ui.label(
+                        RichText::new(self.t(
+                            "Drop an STL here, or open an existing project.",
+                            "Arrastra un STL aquí o abre un proyecto existente.",
+                        ))
+                        .weak(),
+                    );
+                    ui.add_space(10.);
+                    let import = egui::Button::new(
+                        RichText::new(self.t("Choose STL", "Elegir STL"))
+                            .color(INK)
+                            .strong(),
+                    )
+                    .fill(ORANGE);
+                    if ui.add_enabled(self.busy.is_none(), import).clicked() {
+                        self.import_dialog(&ctx);
+                    }
+                    if ui
+                        .add_enabled(
+                            self.busy.is_none(),
+                            egui::Button::new(self.t("Open project", "Abrir proyecto")),
+                        )
+                        .clicked()
+                    {
+                        self.request_next(&ctx, Next::Open);
+                    }
+                    if ui
+                        .add_enabled(
+                            self.busy.is_none(),
+                            egui::Button::new(
+                                self.t("Try the sample figure", "Probar la figura de ejemplo"),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        let name = self.t("Sample figure", "Figura de ejemplo").to_owned();
+                        let mut project = self.project.clone();
+                        self.start(&ctx, Job::Example, move || {
+                            let selected =
+                                project.add(name, tntmesh_core::example_figure()?, true)?;
+                            Ok(Outcome::Edited(project, Some(selected), true))
+                        });
+                    }
+                });
+            });
+    }
+
+    fn status(&self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(worker) = &self.busy {
+                ui.spinner();
+                ui.label(match worker.job {
+                    Job::Import | Job::Example => self.t("Loading model…", "Cargando modelo…"),
+                    Job::Open => self.t("Opening project…", "Abriendo proyecto…"),
+                    Job::Save => self.t("Saving project…", "Guardando proyecto…"),
+                    Job::Export => self.t("Writing STL…", "Escribiendo STL…"),
+                    Job::Cut => self.t("Splitting the solid…", "Dividiendo el sólido…"),
+                    Job::Connector => {
+                        self.t("Building pin and socket…", "Creando espiga y cavidad…")
+                    }
+                    Job::Validate => self.t("Checking solids…", "Validando sólidos…"),
+                });
+            } else if !self.notice.0.is_empty() {
+                let status = RichText::new(&self.notice.0);
+                ui.label(if self.notice.1 {
+                    status.color(ui.visuals().error_fg_color)
+                } else {
+                    status
+                });
+            } else {
+                let visible = self
+                    .project
+                    .objects
+                    .iter()
+                    .filter(|object| object.visible)
+                    .count();
+                ui.label(format!(
+                    "{}  {}  ·  mm",
+                    visible,
+                    self.t("models", "modelos")
+                ));
+            }
+            ui.separator();
+            ui.weak(self.project.printer.name());
+            if self.revision != self.saved_revision {
+                ui.weak(self.t("Unsaved changes", "Cambios sin guardar"));
+            }
+        });
+    }
+
+    fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(next) = self.pending else { return };
+        let modal = egui::Modal::new(egui::Id::new("unsaved")).show(ctx, |ui| {
+            ui.heading(self.t("Save your changes?", "¿Guardar los cambios?"));
+            ui.label(self.t(
+                "This project has unsaved changes.",
+                "Este proyecto tiene cambios sin guardar.",
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(self.t("Save", "Guardar")).clicked() && self.save_dialog(ctx, false) {
+                    self.pending = None;
+                    self.after_save = Some(next);
+                }
+                if ui
+                    .button(self.t("Discard changes", "Descartar cambios"))
+                    .clicked()
+                {
+                    self.pending = None;
+                    self.execute_next(ctx, next);
+                }
+                if ui.button(self.t("Cancel", "Cancelar")).clicked() {
+                    self.pending = None;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.pending = None;
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("lang", self.t("en", "es-MX").to_owned());
+        storage.set_string("light", self.light.to_string());
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.collect(ctx);
+        self.handle_input(ctx);
+        let enabled = self.busy.is_none();
+        let compact = ctx.content_rect().width() < 1000.0;
+        egui::TopBottomPanel::top("tools")
+            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(12.))
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(enabled, |ui| self.toolbar(ui));
+            });
+        egui::TopBottomPanel::bottom("status")
+            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(10.))
+            .show(ctx, |ui| self.status(ui));
+        if !compact {
+            egui::SidePanel::left("models")
+                .exact_width(182.)
+                .frame(Frame::side_top_panel(&ctx.style()).inner_margin(12.))
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(enabled, |ui| self.outliner(ui));
+                });
+        }
+        if !compact || self.compact_panels {
+            egui::SidePanel::right("inspector")
+                .exact_width(278.)
+                .frame(Frame::side_top_panel(&ctx.style()).inner_margin(12.))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| ui.add_enabled_ui(enabled, |ui| self.inspector(ui)));
+                });
+        }
+        egui::CentralPanel::default()
+            .frame(Frame::central_panel(&ctx.style()).inner_margin(12.))
+            .show(ctx, |ui| {
+                if compact && !self.project.objects.is_empty() {
+                    ui.menu_button(self.t("Models", "Modelos"), |ui| {
+                        ui.set_min_width(160.);
+                        ui.add_enabled_ui(enabled, |ui| self.outliner(ui));
+                    });
+                }
+                self.viewport(ui);
+            });
+        self.unsaved_dialog(ctx);
+    }
+}
+
+fn draw_mark(painter: &egui::Painter, rect: Rect) {
+    use egui::Shape;
+    let point = |x: f32, y: f32| rect.left_top() + Vec2::new(rect.width() * x, rect.height() * y);
+    let triangles = [
+        (
+            [
+                point(0.50, 0.04),
+                point(0.93, 0.27),
+                point(0.50, 0.51),
+                point(0.07, 0.27),
+            ],
+            ORANGE,
+        ),
+        (
+            [
+                point(0.07, 0.33),
+                point(0.47, 0.55),
+                point(0.47, 0.96),
+                point(0.07, 0.74),
+            ],
+            Color32::from_rgb(213, 112, 66),
+        ),
+        (
+            [
+                point(0.53, 0.55),
+                point(0.93, 0.33),
+                point(0.93, 0.74),
+                point(0.53, 0.96),
+            ],
+            Color32::from_rgb(160, 70, 44),
+        ),
+    ];
+    for (face, color) in triangles {
+        painter.add(Shape::convex_polygon(face.to_vec(), color, Stroke::NONE));
+    }
+}
+
+pub fn icon() -> egui::IconData {
+    let size = 64;
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let (x, y) = (
+                (x as f32 + 0.5) / size as f32,
+                (y as f32 + 0.5) / size as f32,
+            );
+            let side = (x - 0.5).abs();
+            let top = 0.10 + side * 0.53;
+            let ridge = 0.51 - side * 0.53;
+            let color = if side > 0.38 || y < top || y > 0.91 - side * 0.53 {
+                [25, 23, 27, 255]
+            } else if y < ridge - 0.018 {
+                ORANGE.to_array()
+            } else if y < ridge + 0.012 || side < 0.021 {
+                [25, 23, 27, 255]
+            } else if x < 0.5 {
+                [213, 112, 66, 255]
+            } else {
+                [160, 70, 44, 255]
+            };
+            rgba.extend(color);
+        }
+    }
+    egui::IconData {
+        rgba,
+        width: size as u32,
+        height: size as u32,
+    }
+}

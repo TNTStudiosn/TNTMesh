@@ -1,0 +1,13 @@
+/target/
+/dist/
+*.tntmesh
+*.tmp
+.env
+.env.*
+.codex/
+.claude/
+.gemini/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+*.log
