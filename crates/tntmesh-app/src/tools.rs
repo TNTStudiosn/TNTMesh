@@ -217,15 +217,15 @@ impl App {
             ));
             return;
         };
-        if joint.connector.is_some() {
-            ui.label(self.t(
-                "This joint has a pin and socket.",
-                "Esta unión tiene espiga y cavidad.",
-            ));
-            return;
-        }
         let plane = joint.plane;
         let lang = self.lang;
+        let count = joint.connectors().count();
+        if count > 0 {
+            ui.label(format!(
+                "{} · {count}",
+                lang.t("Placed connectors", "Conectores colocados")
+            ));
+        }
         ui.weak(lang.t(
             "Click the cut surface. Spread the pieces to expose the seam.",
             "Haz clic en la superficie del corte. Separa las piezas para ver la unión.",
@@ -269,9 +269,10 @@ impl App {
         } else {
             ui.weak(lang.t("Estimated clearance", "Holgura estimada"));
         }
-        if ui
-            .button(lang.t("Use center of cut", "Usar el centro del corte"))
-            .clicked()
+        if count == 0
+            && ui
+                .button(lang.t("Use center of cut", "Usar el centro del corte"))
+                .clicked()
             && let Some(source) = self.project.object(joint.source)
         {
             self.connector_at = Some(plane.project(source.bounds().center()));

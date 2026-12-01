@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::decoration::{Placement, Stencil, SurfaceMode};
 use crate::{Bounds, Connector, Error, Mesh, Plane, Result, Transform, connect, split};
 
-const MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
+const LEGACY_MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
+const MAGIC: &[u8; 8] = b"TNTM\x02\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
@@ -72,6 +73,16 @@ pub struct Joint {
     pub pieces: [u64; 2],
     pub plane: Plane,
     pub connector: Option<(DVec3, Connector)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    additional_connectors: Vec<(DVec3, Connector)>,
+}
+
+impl Joint {
+    pub fn connectors(&self) -> impl Iterator<Item = (DVec3, Connector)> + '_ {
+        self.connector
+            .into_iter()
+            .chain(self.additional_connectors.iter().copied())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +186,7 @@ impl Project {
             pieces: [a, b],
             plane,
             connector: None,
+            additional_connectors: Vec::new(),
         });
         Ok([a, b])
     }
@@ -186,8 +198,18 @@ impl Project {
             .position(|joint| joint.pieces.contains(&id))
             .ok_or(Error::Invalid("Select a piece that was created by a cut"))?;
         let joint = &self.joints[index];
-        if joint.connector.is_some() {
-            return Err(Error::Invalid("This cut already has a connector"));
+        spec.validate()?;
+        let location = joint.plane.project(location);
+        if !location.is_finite() {
+            return Err(Error::Invalid("The connector position is invalid"));
+        }
+        if joint.connectors().any(|(point, existing)| {
+            point.distance(location)
+                <= spec.socket_radius() + existing.socket_radius() + spec.wall.max(existing.wall)
+        }) {
+            return Err(Error::Invalid(
+                "Leave more space between the connector and the existing cavities",
+            ));
         }
         let [a, b] = joint.pieces;
         let a_object = self
@@ -201,7 +223,6 @@ impl Project {
                 "Both pieces must be visible in their original cut positions",
             ));
         };
-        let location = joint.plane.project(location);
         let [socket, pin] = connect(&a_object.mesh, &b_object.mesh, joint.plane, location, spec)?;
         let count: usize = self
             .objects
@@ -216,7 +237,12 @@ impl Project {
         }
         self.object_mut(a).expect("verified piece").mesh = Arc::new(socket);
         self.object_mut(b).expect("verified piece").mesh = Arc::new(pin);
-        self.joints[index].connector = Some((location, spec));
+        let joint = &mut self.joints[index];
+        if joint.connector.is_some() {
+            joint.additional_connectors.push((location, spec));
+        } else {
+            joint.connector = Some((location, spec));
+        }
         Ok(())
     }
 
@@ -320,7 +346,12 @@ impl Project {
                 ));
             }
             joint.plane.validate()?;
-            if let Some((point, connector)) = joint.connector {
+            if joint.connector.is_none() && !joint.additional_connectors.is_empty() {
+                return Err(Error::Invalid(
+                    "The project contains an invalid connector list",
+                ));
+            }
+            for (point, connector) in joint.connectors() {
                 if !point.is_finite()
                     || (joint.plane.normal.dot(point) - joint.plane.offset).abs() > 1e-7
                 {
@@ -357,7 +388,7 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut input = BufReader::new(file);
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
-    if &header != MAGIC {
+    if &header != MAGIC && &header != LEGACY_MAGIC {
         return Err(Error::Invalid(
             "The project file format or version is unsupported",
         ));
@@ -367,6 +398,16 @@ pub fn load(path: &Path) -> Result<Project> {
     if decoder.limit() == 0 {
         return Err(Error::Invalid(
             "The project exceeds the decompression limit",
+        ));
+    }
+    if &header == LEGACY_MAGIC
+        && project
+            .joints
+            .iter()
+            .any(|joint| !joint.additional_connectors.is_empty())
+    {
+        return Err(Error::Invalid(
+            "This project contains connectors from a newer schema",
         ));
     }
     project.validate()?;
@@ -395,4 +436,66 @@ pub fn save(path: &Path, project: &Project) -> Result<()> {
     output.as_file().sync_all()?;
     output.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::from_solid;
+    use manifold_csg::Manifold;
+    use std::fs;
+
+    #[test]
+    fn multiple_connectors_keep_separate_cavities_and_survive_reopening()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("joint.tntmesh");
+        let mesh = from_solid(&Manifold::cube(42.0, 30.0, 30.0, true))?;
+        let mut project = Project::default();
+        let base = project.add("Block".to_owned(), mesh, false)?;
+        let [socket, pin] = project.cut(base, Plane::through(DVec3::Z, DVec3::ZERO)?)?;
+        let spec = Connector::default();
+        project.add_connector(socket, DVec3::X * -9.0, spec)?;
+        save(&path, &project)?;
+        let mut bytes = fs::read(&path)?;
+        bytes[..8].copy_from_slice(LEGACY_MAGIC);
+        fs::write(&path, bytes)?;
+        let mut project = load(&path)?;
+        assert_eq!(project.joints[0].connectors().count(), 1);
+        let before = project.object(socket).ok_or("missing socket")?.mesh.clone();
+        assert!(project.add_connector(pin, DVec3::X * -8.0, spec).is_err());
+        assert!(Arc::ptr_eq(
+            &project.object(socket).ok_or("missing socket")?.mesh,
+            &before
+        ));
+        assert_eq!(project.joints[0].connectors().count(), 1);
+
+        let hex = Connector {
+            hexagonal: true,
+            radial_clearance: 0.25,
+            ..spec
+        };
+        project.add_connector(pin, DVec3::X * 9.0, hex)?;
+        assert_eq!(project.joints[0].connectors().count(), 2);
+        assert!(
+            crate::validate_solid(&project.object(socket).ok_or("missing socket")?.mesh)?
+                < crate::validate_solid(&before)?
+        );
+        save(&path, &project)?;
+        assert_eq!(&fs::read(&path)?[..8], MAGIC);
+        let project = load(&path)?;
+        let specs = project.joints[0].connectors().collect::<Vec<_>>();
+        assert_eq!(specs.len(), 2);
+        assert!(specs[1].1.hexagonal);
+        assert_eq!(specs[1].1.radial_clearance, 0.25);
+        for id in [socket, pin] {
+            let object = project.object(id).ok_or("missing connector piece")?;
+            let stl_path = folder.path().join(format!("part-{id}.stl"));
+            crate::stl::write(&stl_path, &object.mesh, false)?;
+            let saved = crate::stl::read(&stl_path)?;
+            let volume = crate::validate_solid(&object.mesh)?;
+            assert!((crate::validate_solid(&saved)? - volume).abs() < volume * 1e-5);
+        }
+        Ok(())
+    }
 }

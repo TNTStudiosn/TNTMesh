@@ -254,7 +254,7 @@ impl App {
                     Job::Clean => self.t("Clean copy created", "Copia limpia creada"),
                     _ => "",
                 };
-                if matches!(job, Job::Cut | Job::Connector) {
+                if matches!(job, Job::Cut) {
                     self.set_tool(Tool::Inspect);
                 }
                 self.report(message, false);
@@ -958,6 +958,15 @@ impl App {
                     .find(|joint| joint.pieces.contains(&id))
             {
                 let shift = self.shift(id);
+                let project_marker = self.camera.projector(rect);
+                for (point, _) in joint.connectors() {
+                    let center = project_marker(point + shift);
+                    painter.circle_stroke(
+                        center,
+                        5.0,
+                        Stroke::new(1.5_f32, Color32::from_rgb(133, 224, 243)),
+                    );
+                }
                 if response.clicked_by(left)
                     && let Some(pos) = response.interact_pointer_pos()
                 {

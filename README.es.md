@@ -25,7 +25,7 @@ En **Texto y SVG**, crea una pieza independiente o elige **Relieve**, **Grabado*
 
 TNTMesh crea copias de recuperación de los cambios sin guardar. Tras un cierre inesperado, elige una copia al iniciar o abre **Proyecto → Recuperar proyecto sin guardar**. El proyecto recuperado se abre como una copia sin guardar.
 
-Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. Cada corte admite un conector cilíndrico o hexagonal. La revisión dimensional usa el volumen nominal de la impresora. El ajuste físico depende de la impresora, el material y la configuración de impresión.
+Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. La compilación de desarrollo admite varios conectores cilíndricos o hexagonales por corte. La revisión dimensional usa el volumen nominal de la impresora. El ajuste físico depende de la impresora, el material y la configuración de impresión.
 
 ## Compilar desde el código fuente
 

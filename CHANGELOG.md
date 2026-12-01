@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added mesh topology inspection, viewport highlights for problem edges, and cleanup of exact duplicate vertices and faces and zero-area triangles.
+- Added repeated pin-and-socket placement on a cut, with spacing checks between existing and proposed cavities.
 
 ## 0.1.0-alpha.2
 

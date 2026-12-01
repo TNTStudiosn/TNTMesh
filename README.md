@@ -25,7 +25,7 @@ Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. P
 
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.
 
-This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Each cut supports one cylindrical or hexagonal connector. The print-volume check compares model bounds with the nominal printer volume. Physical fit depends on the printer, material and process settings.
+This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. The development build supports multiple cylindrical or hexagonal connectors per cut. The print-volume check compares model bounds with the nominal printer volume. Physical fit depends on the printer, material and process settings.
 
 ## Build from source
 

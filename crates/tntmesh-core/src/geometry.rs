@@ -59,13 +59,22 @@ impl Default for Connector {
 }
 
 impl Connector {
-    pub(crate) fn gauge(self, height: f64, clearance_per_side: f64) -> Manifold {
-        let (segments, factor) = if self.hexagonal {
-            (6, 1.0 / (std::f64::consts::PI / 6.0).cos())
+    pub(crate) fn socket_radius(self) -> f64 {
+        self.radius(self.radial_clearance)
+    }
+
+    fn radius(self, clearance: f64) -> f64 {
+        let apothem = self.diameter * 0.5 + clearance;
+        if self.hexagonal {
+            apothem / (std::f64::consts::PI / 6.0).cos()
         } else {
-            (64, 1.0)
-        };
-        let radius = (self.diameter * 0.5 + clearance_per_side) * factor;
+            apothem
+        }
+    }
+
+    pub(crate) fn gauge(self, height: f64, clearance_per_side: f64) -> Manifold {
+        let segments = if self.hexagonal { 6 } else { 64 };
+        let radius = self.radius(clearance_per_side);
         Manifold::cylinder(height, radius, radius, segments, false)
     }
 
