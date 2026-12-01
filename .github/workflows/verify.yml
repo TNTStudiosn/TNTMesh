@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Rust
-        run: rustup update stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Formatting
         run: cargo fmt --all --check
       - name: Lint
