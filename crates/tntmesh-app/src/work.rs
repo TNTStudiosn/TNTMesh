@@ -13,6 +13,7 @@ pub enum Job {
     Cut,
     Connector,
     Calibration,
+    Decoration,
     Validate,
 }
 

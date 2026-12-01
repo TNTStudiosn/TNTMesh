@@ -85,7 +85,7 @@ impl Connector {
     }
 }
 
-fn to_solid(mesh: &Mesh) -> Result<Manifold> {
+pub(crate) fn to_solid(mesh: &Mesh) -> Result<Manifold> {
     mesh.validate()?;
     let vertices: Vec<f64> = mesh
         .vertices()

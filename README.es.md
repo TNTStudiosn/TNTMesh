@@ -21,6 +21,8 @@ Gira la vista con el botón derecho, desplázala con el botón central y usa la 
 
 En **Laboratorio de calibración**, exporta una espiga de referencia y las cavidades etiquetadas como STL. Imprímelas en vertical, prueba el ajuste y registra el resultado. Elige **Usar impresora y material en el proyecto** para aplicar la holgura medida a nuevos conectores verticales con la misma forma, ancho, largo y holgura axial.
 
+La compilación de desarrollo 0.1.0-alpha.2 agrega **Texto y SVG**. Crea una pieza independiente o elige **Relieve**, **Grabado** o **Incrustación** y haz clic en una superficie. Aplica el diseño antes de cortar el modelo. Una incrustación se exporta como una pieza aparte junto al modelo modificado.
+
 Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. Cada corte admite un conector cilíndrico o hexagonal. La revisión dimensional usa el volumen nominal de la impresora. El ajuste físico depende de la impresora, el material y la configuración de impresión.
 
 ## Compilar desde el código fuente

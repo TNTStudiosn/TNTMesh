@@ -9,6 +9,7 @@ use tntmesh_core::{Bounds, Connector, Object, Plane, Project, stl};
 
 use crate::{
     calibration::Lab,
+    decoration::Design,
     render::{self, Camera},
     work::{Job, Outcome, Worker},
 };
@@ -43,6 +44,7 @@ pub enum Tool {
     Connect,
     Inspect,
     Calibration,
+    Decoration,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +81,7 @@ pub struct App {
     pub measurements: Measurements,
     pub measurements_changed: bool,
     pub lab: Lab,
+    pub design: Design,
     pub validation: Vec<(String, tntmesh_core::Result<f64>)>,
     pub scale_height: f64,
     pub busy: Option<Worker>,
@@ -125,6 +128,7 @@ impl App {
                 .unwrap_or_default(),
             measurements_changed: false,
             lab: Lab::default(),
+            design: Design::default(),
             validation: Vec::new(),
             scale_height: 120.0,
             busy: None,
@@ -222,6 +226,9 @@ impl App {
                     Job::Import | Job::Example => self.t("Model loaded", "Modelo cargado"),
                     Job::Cut => self.t("Cut complete · 2 pieces", "Corte completo · 2 piezas"),
                     Job::Connector => self.t("Pin and socket created", "Espiga y cavidad creadas"),
+                    Job::Decoration => {
+                        self.t("Printable design created", "Diseño imprimible creado")
+                    }
                     _ => "",
                 };
                 if matches!(job, Job::Cut | Job::Connector) {
@@ -332,6 +339,7 @@ impl App {
     }
 
     pub fn select(&mut self, id: Option<u64>) {
+        self.design.anchor = None;
         self.selected =
             id.filter(|&id| self.project.object(id).is_some_and(|object| object.visible));
         self.selected_bounds = self
@@ -347,6 +355,7 @@ impl App {
 
     pub fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
+        self.design.anchor = None;
         self.fit_key = None;
         if tool == Tool::Calibration {
             self.lab.printer = self.project.printer;
@@ -624,10 +633,12 @@ impl App {
                     Tool::Calibration,
                     self.t("Calibration Lab", "Laboratorio de calibración"),
                 ),
+                (Tool::Decoration, self.t("Text and SVG", "Texto y SVG")),
             ] {
                 if ui
                     .add_enabled(
-                        self.selected.is_some() || matches!(tool, Tool::Select | Tool::Calibration),
+                        self.selected.is_some()
+                            || matches!(tool, Tool::Select | Tool::Calibration | Tool::Decoration),
                         egui::Button::selectable(self.tool == tool, label),
                     )
                     .clicked()
@@ -865,8 +876,19 @@ impl App {
             && response.clicked_by(left)
             && let Some(point) = response.interact_pointer_pos()
         {
-            let selected = self.camera.pick(rect, point, self.visible_objects());
-            self.select(selected);
+            let hit = self.camera.pick(rect, point, self.visible_objects());
+            self.select(hit.map(|hit| hit.id));
+            if self.tool == Tool::Decoration && self.design.uses_surface() && self.explode == 0.0 {
+                self.design.anchor = hit;
+            }
+        }
+        if self.tool == Tool::Decoration
+            && self.design.uses_surface()
+            && let Some(hit) = self.design.anchor
+        {
+            let center = self.camera.project(rect, hit.point + self.shift(hit.id));
+            painter.circle_stroke(center, 8., Stroke::new(2.0_f32, ORANGE));
+            painter.circle_filled(center, 2., ORANGE);
         }
     }
 
@@ -961,6 +983,10 @@ impl App {
                     Job::Calibration => self.t(
                         "Building calibration samples…",
                         "Generando muestras de calibración…",
+                    ),
+                    Job::Decoration => self.t(
+                        "Building printable outlines…",
+                        "Generando contornos imprimibles…",
                     ),
                 });
             } else if !self.notice.0.is_empty() {

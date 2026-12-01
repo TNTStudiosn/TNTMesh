@@ -18,6 +18,7 @@ impl App {
             Tool::Connect => self.t("Pin and socket", "Espiga y cavidad"),
             Tool::Inspect => self.t("Print check", "Revisión de impresión"),
             Tool::Calibration => return,
+            Tool::Decoration => self.t("Text and SVG", "Texto y SVG"),
         };
         ui.heading(tool_name);
         ui.add_space(6.);
@@ -50,13 +51,17 @@ impl App {
             });
             ui.add_space(7.);
             match self.tool {
-                Tool::Select => {}
+                Tool::Select | Tool::Decoration => {}
                 Tool::Transform => self.transform_controls(ui, id),
                 Tool::Cut => self.cut_controls(ui, id),
                 Tool::Connect => self.connector_controls(ui, id),
                 Tool::Inspect => self.inspect_controls(ui),
                 Tool::Calibration => return,
             }
+            ui.separator();
+        }
+        if self.tool == Tool::Decoration {
+            self.decoration_controls(ui);
             ui.separator();
         }
         self.printer_controls(ui);

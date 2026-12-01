@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added printable multilingual text and SVG outlines, with standalone extrusion and surface placement for relief, engraving and inlays.
+
 ## 0.1.0-alpha.1
 
 - Added the native Windows desktop editor with English and Mexican Spanish UI.

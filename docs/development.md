@@ -35,6 +35,8 @@ The preview uses [Manifold](https://github.com/elalish/manifold) through its [Ru
 
 The nominal build volumes come from the manufacturer. [Elegoo Mars 5 Ultra](https://www.elegoo.com/pages/elegoo-mars-5-series) · [Bambu Lab A1 mini](https://cdn1.bambulab.com/documentation/quick-start-f507128172bdf/Quick%20start%20guide%20-%20A1%20mini-EN.pdf)
 
+Text uses [HarfRust](https://github.com/harfbuzz/harfrust) for shaping and outline extraction. SVG uses [usvg](https://github.com/linebender/resvg) with networking and external file resolution disabled. Both feed the same Manifold cross-section and extrusion code. Surface tools sample the selected tangent region and run a solid validation and wall check before replacing the visible model.
+
 ## File format
 
 The preview writes an eight-byte versioned header followed by zlib-compressed JSON. Projects store input and derived meshes, transforms, printer and material selection, cut relationships, and the exact connector dimensions used. Calibration measurements are stored in the application preferences. A same-directory temporary file is flushed before replacing the destination. Project loading bounds both on-disk and decompressed sizes and checks indices, dimensions, object IDs and relationships. The preview schema may change before 1.0.

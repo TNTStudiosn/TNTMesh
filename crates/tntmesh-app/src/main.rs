@@ -3,6 +3,7 @@
 
 mod app;
 mod calibration;
+mod decoration;
 mod render;
 mod tools;
 mod work;

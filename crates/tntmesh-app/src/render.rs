@@ -16,6 +16,14 @@ pub struct Camera {
     pitch: f64,
 }
 
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub id: u64,
+    pub point: DVec3,
+    pub normal: DVec3,
+    pub right: DVec3,
+}
+
 impl Default for Camera {
     fn default() -> Self {
         Self {
@@ -101,29 +109,40 @@ impl Camera {
         rect: Rect,
         pos: Pos2,
         objects: impl Iterator<Item = (&'a Object, DVec3)>,
-    ) -> Option<u64> {
+    ) -> Option<Hit> {
         let direction = self.eye_direction();
         let origin = self.world_at(rect, pos);
         objects
             .filter_map(|(object, shift)| {
-                let inverse = object.transform.rotation().inverse();
+                let rotation = object.transform.rotation();
+                let inverse = rotation.inverse();
                 let from =
                     inverse * (origin - object.transform.position - shift) / object.transform.scale;
                 let along = inverse * direction / object.transform.scale;
                 let vertices = object.mesh.vertices();
-                let distance = object
+                let (distance, normal) = object
                     .mesh
                     .triangles()
                     .iter()
                     .filter_map(|face| {
                         let [a, b, c] = face.map(|index| vertices[index as usize]);
-                        ray_triangle(from, along, a, b, c)
+                        let distance = ray_triangle(from, along, a, b, c)?;
+                        Some((distance, (b - a).cross(c - a)))
                     })
-                    .max_by(f64::total_cmp)?;
-                Some((object.id, distance))
+                    .max_by(|a, b| a.0.total_cmp(&b.0))?;
+                let normal = (rotation * (normal / object.transform.scale)).normalize_or_zero();
+                Some((
+                    distance,
+                    Hit {
+                        id: object.id,
+                        point: origin + direction * distance - shift,
+                        normal,
+                        right: DVec3::Z.cross(direction).normalize_or_zero(),
+                    },
+                ))
             })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|value| value.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|value| value.1)
     }
 }
 

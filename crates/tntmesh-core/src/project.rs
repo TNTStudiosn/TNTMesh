@@ -10,6 +10,7 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::decoration::{Placement, Stencil, SurfaceMode};
 use crate::{Bounds, Connector, Error, Mesh, Plane, Result, Transform, connect, split};
 
 const MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
@@ -73,6 +74,13 @@ pub struct Joint {
     pub connector: Option<(DVec3, Connector)>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Decoration {
+    source: u64,
+    model: u64,
+    insert: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     pub printer: Printer,
@@ -80,6 +88,8 @@ pub struct Project {
     pub material: String,
     pub objects: Vec<Object>,
     pub joints: Vec<Joint>,
+    #[serde(default)]
+    decorations: Vec<Decoration>,
     next_id: u64,
 }
 
@@ -210,13 +220,52 @@ impl Project {
         Ok(())
     }
 
+    pub fn decorate_surface(
+        &mut self,
+        id: u64,
+        stencil: &Stencil,
+        placement: Placement,
+        mode: SurfaceMode,
+        depth: f64,
+        name: &str,
+    ) -> Result<u64> {
+        let source = self
+            .object(id)
+            .filter(|object| object.visible)
+            .ok_or(Error::Invalid("Choose a visible model to decorate"))?;
+        if self.joints.iter().any(|joint| joint.pieces.contains(&id)) {
+            return Err(Error::Invalid(
+                "Decorate the model before cutting it into joined pieces",
+            ));
+        }
+        let host = source.mesh.transformed(source.transform)?;
+        let result = stencil.on_surface(&host, placement, mode, depth)?;
+        let mut draft = self.clone();
+        let model = draft.insert(format!("{} · {name}", source.name), result.base)?;
+        let insert = result
+            .insert
+            .map(|mesh| draft.insert(name.to_owned(), mesh))
+            .transpose()?;
+        draft.object_mut(id).expect("verified source").visible = false;
+        draft.decorations.push(Decoration {
+            source: id,
+            model,
+            insert,
+        });
+        *self = draft;
+        Ok(model)
+    }
+
     fn validate(&self) -> Result<()> {
         if self.material.chars().count() > 80 || self.material.chars().any(char::is_control) {
             return Err(Error::Invalid(
                 "The project contains an invalid material name",
             ));
         }
-        if self.objects.len() > MAX_OBJECTS || self.joints.len() > self.objects.len() / 2 {
+        if self.objects.len() > MAX_OBJECTS
+            || self.joints.len() > self.objects.len() / 2
+            || self.decorations.len() > self.objects.len()
+        {
             return Err(Error::Invalid("The project has too many objects or joints"));
         }
         let mut triangles = 0;
@@ -262,6 +311,20 @@ impl Project {
                     ));
                 }
                 connector.validate()?;
+            }
+        }
+        for decoration in &self.decorations {
+            if !ids.contains(&decoration.source)
+                || !sources.insert(decoration.source)
+                || std::iter::once(decoration.model)
+                    .chain(decoration.insert)
+                    .any(|model| {
+                        model <= decoration.source || !ids.contains(&model) || !pieces.insert(model)
+                    })
+            {
+                return Err(Error::Invalid(
+                    "The project contains an invalid decoration relationship",
+                ));
             }
         }
         Ok(())

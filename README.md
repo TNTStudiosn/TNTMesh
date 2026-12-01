@@ -21,6 +21,8 @@ Right-drag to orbit, middle-drag to pan, and scroll to zoom. The viewport toolba
 
 Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
 
+The 0.1.0-alpha.2 development build adds **Text and SVG**. Create a separate extrusion, or choose **Raised**, **Engraved**, or **Inlay** and click a surface on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
+
 This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Each cut supports one cylindrical or hexagonal connector. The print-volume check compares model bounds with the nominal printer volume. Physical fit depends on the printer, material and process settings.
 
 ## Build from source
