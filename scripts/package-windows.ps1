@@ -38,14 +38,6 @@ try {
         Select-Object -First 1
     if (!$redistributable) { throw 'Visual C++ x64 redistributable files are missing from Visual Studio' }
 
-    $native = Get-ChildItem -LiteralPath (Join-Path $target 'build') -Directory -Filter 'manifold-csg-sys-*' |
-        ForEach-Object { Join-Path $_.FullName 'out' } |
-        Where-Object {
-            (Test-Path -LiteralPath (Join-Path $_ 'manifold-src/LICENSE')) -and
-            (Test-Path -LiteralPath (Join-Path $_ 'build/_deps/clipper2-src/LICENSE'))
-        } | Select-Object -First 1
-    if (!$native) { throw 'Manifold and Clipper2 license files are missing from the native build' }
-
     $staging = Join-Path $root ('target/package-' + [guid]::NewGuid().ToString('N'))
     $distribution = Join-Path $root 'dist'
     New-Item -ItemType Directory -Path $staging, $distribution -Force | Out-Null
@@ -54,8 +46,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $redistributable.FullName $dll) -Destination $staging
     }
     Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $staging 'LICENSE.txt')
-    Copy-Item -LiteralPath (Join-Path $native 'manifold-src/LICENSE') -Destination (Join-Path $staging 'MANIFOLD-LICENSE.txt')
-    Copy-Item -LiteralPath (Join-Path $native 'build/_deps/clipper2-src/LICENSE') -Destination (Join-Path $staging 'CLIPPER2-LICENSE.txt')
+    Copy-Item -LiteralPath 'installers/licenses/MANIFOLD-LICENSE.txt' -Destination $staging
+    Copy-Item -LiteralPath 'installers/licenses/CLIPPER2-LICENSE.txt' -Destination $staging
     cargo about generate --locked -o (Join-Path $staging 'THIRD-PARTY.html') 'installers/third-party.hbs'
     if ($LASTEXITCODE -ne 0) { throw 'Generating third-party notices failed' }
     @(
