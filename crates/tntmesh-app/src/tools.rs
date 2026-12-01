@@ -197,7 +197,7 @@ impl App {
         if submit(ui, self.t("Apply cut", "Aplicar corte")) {
             let plane = self.cut.unwrap_or(axis_plane);
             let mut project = self.project.clone();
-            self.start(ui.ctx(), Job::Cut, move || {
+            self.start(ui.ctx(), Job::Cut, move |_| {
                 let [a, _] = project.cut(id, plane)?;
                 Ok(Outcome::Edited(project, Some(a), false))
             });
@@ -284,7 +284,7 @@ impl App {
             if submit(ui, lang.t("Apply connector", "Aplicar conector")) {
                 let mut project = self.project.clone();
                 let spec = self.connector;
-                self.start(ui.ctx(), Job::Connector, move || {
+                self.start(ui.ctx(), Job::Connector, move |_| {
                     project.add_connector(id, center, spec)?;
                     Ok(Outcome::Edited(project, Some(id), false))
                 });
@@ -298,21 +298,22 @@ impl App {
             .clicked()
         {
             let project = self.project.clone();
-            self.start(ui.ctx(), Job::Validate, move || {
+            self.start(ui.ctx(), Job::Validate, move |cancel| {
                 let results = project
                     .objects
                     .iter()
                     .filter(|object| object.visible)
                     .map(|object| {
-                        (
+                        cancel.checkpoint()?;
+                        Ok((
                             object.name.clone(),
                             object
                                 .mesh
                                 .transformed(object.transform)
                                 .and_then(|mesh| validate_solid(&mesh)),
-                        )
+                        ))
                     })
-                    .collect();
+                    .collect::<tntmesh_core::Result<_>>()?;
                 Ok(Outcome::Validated(results))
             });
         }
@@ -355,7 +356,7 @@ impl App {
                     .save_file()
                 {
                     let object = object.clone();
-                    self.start(ctx, Job::Export, move || {
+                    self.start(ctx, Job::Export, move |_| {
                         stl::write(&path, &object.mesh.transformed(object.transform)?, true)?;
                         Ok(Outcome::Exported(path))
                     });
@@ -369,7 +370,7 @@ impl App {
                     ))
                     .pick_folder()
                 {
-                    self.start(ctx, Job::Export, move || {
+                    self.start(ctx, Job::Export, move |_| {
                         let folder = tempfile::Builder::new()
                             .prefix("TNTMesh-STL-")
                             .tempdir_in(parent)?;

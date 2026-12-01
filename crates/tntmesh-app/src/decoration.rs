@@ -267,8 +267,9 @@ impl App {
             }),
         };
         let anchor = design.anchor;
-        self.start(ctx, Job::Decoration, move || {
+        self.start(ctx, Job::Decoration, move |cancel| {
             let (name, stencil) = input.generate()?;
+            cancel.checkpoint()?;
             let id = if let Some(mode) = mode {
                 let hit = anchor.ok_or(tntmesh_core::Error::Invalid(
                     "Choose a surface for the design",

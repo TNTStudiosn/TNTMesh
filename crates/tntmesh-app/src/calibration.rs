@@ -243,7 +243,7 @@ impl App {
         };
         let spec = self.lab.connector;
         let range = self.lab.range;
-        self.start(ctx, Job::Calibration, move || {
+        self.start(ctx, Job::Calibration, move |_| {
             let kit = build(spec, range)?;
             let dir = tempfile::Builder::new()
                 .prefix("TNTMesh-Calibration-")

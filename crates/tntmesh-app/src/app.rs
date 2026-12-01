@@ -11,7 +11,7 @@ use crate::{
     calibration::Lab,
     decoration::Design,
     render::{self, Camera},
-    work::{Job, Outcome, Worker},
+    work::{Cancellation, Job, Outcome, Worker},
 };
 
 const ORANGE: Color32 = Color32::from_rgb(255, 156, 99);
@@ -194,7 +194,7 @@ impl App {
         &mut self,
         ctx: &egui::Context,
         job: Job,
-        execute: impl FnOnce() -> tntmesh_core::Result<Outcome> + Send + 'static,
+        execute: impl FnOnce(Cancellation) -> tntmesh_core::Result<Outcome> + Send + 'static,
     ) {
         if self.busy.is_none() {
             self.notice.0.clear();
@@ -215,7 +215,12 @@ impl App {
             )),
         };
         let job = worker.job;
+        let canceled = worker.canceled();
         self.busy = None;
+        if canceled {
+            self.report(self.t("Operation canceled", "Operación cancelada"), false);
+            return;
+        }
         match result {
             Ok(Outcome::Edited(project, selected, fit)) => {
                 self.replace(project, selected);
@@ -414,9 +419,10 @@ impl App {
 
     fn import_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         let mut project = self.project.clone();
-        self.start(ctx, Job::Import, move || {
+        self.start(ctx, Job::Import, move |cancel| {
             let mut selected = None;
             for path in paths {
+                cancel.checkpoint()?;
                 let name = path
                     .file_stem()
                     .and_then(|name| name.to_str())
@@ -429,7 +435,7 @@ impl App {
     }
 
     fn open_path(&mut self, ctx: &egui::Context, path: PathBuf) {
-        self.start(ctx, Job::Open, move || {
+        self.start(ctx, Job::Open, move |_| {
             Ok(Outcome::Opened(tntmesh_core::load(&path)?, path))
         });
     }
@@ -443,7 +449,7 @@ impl App {
         });
         let Some(path) = path else { return false };
         let project = self.project.clone();
-        self.start(ctx, Job::Save, move || {
+        self.start(ctx, Job::Save, move |_| {
             tntmesh_core::save(&path, &project)?;
             Ok(Outcome::Saved(path))
         });
@@ -500,7 +506,13 @@ impl App {
                 self.request_next(ctx, Next::Close);
             }
         }
-        if self.busy.is_some() || self.pending.is_some() {
+        if let Some(worker) = &self.busy {
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                worker.cancel();
+            }
+            return;
+        }
+        if self.pending.is_some() {
             return;
         }
         let files = ctx.input(|i| {
@@ -512,6 +524,7 @@ impl App {
         });
         if !files.is_empty() {
             self.import_paths(ctx, files);
+            return;
         }
         let shortcut = |key| ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, key));
         if shortcut(Key::I) {
@@ -956,7 +969,7 @@ impl App {
                     {
                         let name = self.t("Sample figure", "Figura de ejemplo").to_owned();
                         let mut project = self.project.clone();
-                        self.start(&ctx, Job::Example, move || {
+                        self.start(&ctx, Job::Example, move |_| {
                             let selected =
                                 project.add(name, tntmesh_core::example_figure()?, true)?;
                             Ok(Outcome::Edited(project, Some(selected), true))
@@ -970,25 +983,38 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if let Some(worker) = &self.busy {
                 ui.spinner();
-                ui.label(match worker.job {
-                    Job::Import | Job::Example => self.t("Loading model…", "Cargando modelo…"),
-                    Job::Open => self.t("Opening project…", "Abriendo proyecto…"),
-                    Job::Save => self.t("Saving project…", "Guardando proyecto…"),
-                    Job::Export => self.t("Writing STL…", "Escribiendo STL…"),
-                    Job::Cut => self.t("Splitting the solid…", "Dividiendo el sólido…"),
-                    Job::Connector => {
-                        self.t("Building pin and socket…", "Creando espiga y cavidad…")
+                let label = if worker.canceled() {
+                    self.t("Canceling…", "Cancelando…")
+                } else {
+                    match worker.job {
+                        Job::Import | Job::Example => self.t("Loading model…", "Cargando modelo…"),
+                        Job::Open => self.t("Opening project…", "Abriendo proyecto…"),
+                        Job::Save => self.t("Saving project…", "Guardando proyecto…"),
+                        Job::Export => self.t("Writing STL…", "Escribiendo STL…"),
+                        Job::Cut => self.t("Splitting the solid…", "Dividiendo el sólido…"),
+                        Job::Connector => {
+                            self.t("Building pin and socket…", "Creando espiga y cavidad…")
+                        }
+                        Job::Validate => self.t("Checking solids…", "Validando sólidos…"),
+                        Job::Calibration => self.t(
+                            "Building calibration samples…",
+                            "Generando muestras de calibración…",
+                        ),
+                        Job::Decoration => self.t(
+                            "Building printable outlines…",
+                            "Generando contornos imprimibles…",
+                        ),
                     }
-                    Job::Validate => self.t("Checking solids…", "Validando sólidos…"),
-                    Job::Calibration => self.t(
-                        "Building calibration samples…",
-                        "Generando muestras de calibración…",
-                    ),
-                    Job::Decoration => self.t(
-                        "Building printable outlines…",
-                        "Generando contornos imprimibles…",
-                    ),
-                });
+                };
+                ui.label(label);
+                if worker.can_cancel()
+                    && ui
+                        .small_button(self.t("Cancel", "Cancelar"))
+                        .on_hover_text("Esc")
+                        .clicked()
+                {
+                    worker.cancel();
+                }
             } else if !self.notice.0.is_empty() {
                 let status = RichText::new(&self.notice.0);
                 ui.label(if self.notice.1 {

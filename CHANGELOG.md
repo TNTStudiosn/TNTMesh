@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added printable multilingual text and SVG outlines, with standalone extrusion and surface placement for relief, engraving and inlays.
+- Added cancellation for background imports, validation, and geometry edits. Canceled edits leave the active project intact.
 
 ## 0.1.0-alpha.1
 
