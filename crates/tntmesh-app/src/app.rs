@@ -599,6 +599,8 @@ impl App {
                 ui.separator();
                 let light_label = self.t("Light appearance", "Apariencia clara");
                 ui.checkbox(&mut self.light, light_label);
+                ui.separator();
+                ui.weak(format!("TNTMesh {}", env!("CARGO_PKG_VERSION")));
             });
             if before.1 != self.light {
                 self.set_style(&ctx);

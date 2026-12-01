@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  package:
+    uses: ./.github/workflows/verify.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  publish:
+    needs: package
+    permissions:
+      contents: write
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: TNTMesh-Windows-x64
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw 'Unexpected release tag' }
+          $version = $tag.Substring(1)
+          $log = Get-Content -Raw CHANGELOG.md
+          $match = [regex]::Match($log, "(?ms)^## " + [regex]::Escape($version) + "\r?\n(.*?)(?=^## |\z)")
+          if (!$match.Success) { throw "Add the release notes for $tag to CHANGELOG.md" }
+          $notes = Join-Path $env:RUNNER_TEMP 'tntmesh-release-notes.md'
+          $match.Groups[1].Value.Trim() | Set-Content -LiteralPath $notes -Encoding utf8
+          $arguments = @(
+            'release', 'create', $tag, '--verify-tag', '--title', "TNTMesh $version", '--notes-file', $notes,
+            'dist/TNTMesh-Setup-x64.exe', 'dist/TNTMesh-Portable-x64.zip', 'dist/SHA256SUMS.txt'
+          )
+          if ($version.Contains('-')) { $arguments += '--prerelease' }
+          gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish $tag" }

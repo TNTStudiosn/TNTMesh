@@ -4,7 +4,11 @@ TNTMesh is a free, open-source desktop editor by TNTStudios for preparing 3D mod
 
 [Español (México)](README.es.md) · [Development](docs/development.md) · [Roadmap](ROADMAP.md)
 
+![TNTMesh viewport with the sample figure split into two parts and a connector socket visible](docs/desktop-preview.jpg)
+
 ## Try the desktop preview
+
+Download the Windows x64 installer or portable ZIP from [GitHub Releases](https://github.com/TNTStudiosn/TNTMesh/releases). For the portable edition, extract the whole archive and run `TNTMesh.exe`. Preferences are stored in the extracted folder's `Data` directory.
 
 1. Import a binary or ASCII STL. Coordinates are interpreted as millimeters. You can also try the included sample figure.
 2. Select a printer and inspect its build volume. Use **Transform** to set position, rotation, scale, or an exact target height.

@@ -12,7 +12,22 @@ use std::path::PathBuf;
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    let input = std::env::args_os().nth(1).map(PathBuf::from);
+    let mut arguments = std::env::args_os().skip(1);
+    let first = arguments.next();
+    let explicit_portable = first
+        .as_deref()
+        .is_some_and(|argument| argument == "--portable");
+    let input = if explicit_portable {
+        arguments.next()
+    } else {
+        first
+    }
+    .map(PathBuf::from);
+    let persistence_path = std::env::current_exe().ok().and_then(|executable| {
+        let folder = executable.parent()?;
+        (explicit_portable || folder.join("portable.flag").is_file())
+            .then(|| folder.join("Data").join("preferences.ron"))
+    });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("TNTMesh")
@@ -22,6 +37,7 @@ fn main() -> eframe::Result {
             .with_icon(app::icon()),
         renderer: eframe::Renderer::Wgpu,
         depth_buffer: 32,
+        persistence_path,
         ..Default::default()
     };
     let result = eframe::run_native(

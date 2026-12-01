@@ -122,9 +122,13 @@ pub(crate) fn from_solid(solid: &Manifold) -> Result<Mesh> {
         .chunks_exact(stride)
         .map(DVec3::from_slice)
         .collect();
-    let triangles = indices
-        .chunks_exact(3)
-        .map(|face| [face[0] as u32, face[1] as u32, face[2] as u32])
+    let (faces, leftover) = indices.as_chunks::<3>();
+    if !leftover.is_empty() || indices.len() / 3 > crate::model::MAX_TRIANGLES {
+        return Err(Error::Invalid("The solid exceeds the geometry limits"));
+    }
+    let triangles = faces
+        .iter()
+        .map(|face| face.map(|index| index as u32))
         .collect();
     Mesh::new(vertices, triangles)
 }

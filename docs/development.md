@@ -13,6 +13,18 @@ cargo build --locked --release -p tntmesh-app
 
 The executable is `target/release/TNTMesh.exe`. To open a file from Explorer or a terminal, pass an STL or `.tntmesh` path as the first argument.
 
+## Windows packages
+
+```powershell
+$tools = ./scripts/release-tools.ps1
+$env:Path += ';' + ($tools -join ';')
+cargo deny --locked check advisories licenses sources
+cargo build --locked --release -p tntmesh-app
+./scripts/package-windows.ps1
+```
+
+The `dist` folder contains the per-user setup, portable ZIP, and SHA-256 manifest. The installed app saves preferences in the Windows application-data folder. The ZIP includes `portable.flag` to save preferences beside the executable. CI checks packaging, registration, and uninstallation under a disposable Windows account. Alpha packages are unsigned and distributed without an in-app updater.
+
 ## Architecture
 
 `tntmesh-core` contains geometry, transforms and file I/O. It can be built and tested without a window or GPU. It uses 64-bit geometry and shared immutable meshes for undo snapshots. `tntmesh-app` contains the editor, desktop dialogs, preferences, localization, background tasks and the GPU viewport.

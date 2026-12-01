@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TNTMesh third-party notices</title>
+<style>body { margin: 2rem auto; padding: 0 1rem; max-width: 56rem; font: 1rem/1.55 system-ui; } pre { white-space: pre-wrap; } details { margin: 1rem 0; } @media (prefers-color-scheme: dark) { :root { color-scheme: dark; } }</style>
+<h1>TNTMesh third-party notices</h1>
+{{#each licenses}}
+<details>
+    <summary>{{name}}</summary>
+    <ul>
+    {{#each used_by}}
+        <li><a href="https://crates.io/crates/{{crate.name}}/{{crate.version}}">{{crate.name}} {{crate.version}}</a></li>
+    {{/each}}
+    </ul>
+    <pre>{{text}}</pre>
+</details>
+{{/each}}
+</html>

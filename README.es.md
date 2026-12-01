@@ -4,7 +4,11 @@ TNTMesh es un editor de escritorio gratuito y de código abierto de TNTStudios p
 
 [English](README.md) · [Desarrollo](docs/development.md) · [Hoja de ruta](ROADMAP.md)
 
+![Visor de TNTMesh con la figura de ejemplo separada en dos piezas y la cavidad del conector visible](docs/desktop-preview.jpg)
+
 ## Prueba la versión preliminar
+
+Descarga el instalador o el ZIP portable de Windows x64 en [GitHub Releases](https://github.com/TNTStudiosn/TNTMesh/releases). Para usar la edición portable, extrae todo el ZIP y abre `TNTMesh.exe`. Las preferencias se guardan en la carpeta `Data` de esa edición.
 
 1. Importa un STL binario o ASCII. Las coordenadas se interpretan en milímetros. También puedes usar la figura de ejemplo incluida.
 2. Selecciona una impresora y revisa su volumen de impresión. En **Transformar** puedes ajustar la posición, rotación, escala o altura final.
