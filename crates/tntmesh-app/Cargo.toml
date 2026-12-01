@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "persistence", "wgpu", "x11", "wayland"] }
+fs4 = "1.1"
 glam = "0.30"
 rfd = "0.17.2"
 tempfile = "3"

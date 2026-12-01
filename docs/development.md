@@ -40,3 +40,5 @@ Text uses [HarfRust](https://github.com/harfbuzz/harfrust) for shaping and outli
 ## File format
 
 The preview writes an eight-byte versioned header followed by zlib-compressed JSON. Projects store input and derived meshes, transforms, printer and material selection, cut relationships, and the exact connector dimensions used. Calibration measurements are stored in the application preferences. A same-directory temporary file is flushed before replacing the destination. Project loading bounds both on-disk and decompressed sizes and checks indices, dimensions, object IDs and relationships. The preview schema may change before 1.0.
+
+Recovery uses the same atomic writer in a background thread. The first checkpoint is scheduled after three seconds of unsaved work. Further writes are spaced at least fifteen seconds apart and run only when the revision changes. Copies live in the app-data recovery folder, or in `Data/Recovery` for portable builds. A per-session file lock excludes active or already claimed copies. An explicit save or discard removes the corresponding copy. Changes newer than the last completed checkpoint may be lost after a sudden exit.

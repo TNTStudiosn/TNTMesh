@@ -10,6 +10,7 @@ use tntmesh_core::{Bounds, Connector, Object, Plane, Project, stl};
 use crate::{
     calibration::Lab,
     decoration::Design,
+    recovery::{Entry, Recovery},
     render::{self, Camera},
     work::{Cancellation, Job, Outcome, Worker},
 };
@@ -47,11 +48,12 @@ pub enum Tool {
     Decoration,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Next {
     New,
     Open,
     Close,
+    Recover(Entry),
 }
 
 #[derive(Clone)]
@@ -96,10 +98,16 @@ pub struct App {
     after_save: Option<Next>,
     close_confirmed: bool,
     compact_panels: bool,
+    recovery: Recovery,
+    recoverable: Option<Vec<Entry>>,
 }
 
 impl App {
-    pub fn new(context: &eframe::CreationContext<'_>, input: Option<PathBuf>) -> Self {
+    pub fn new(
+        context: &eframe::CreationContext<'_>,
+        input: Option<PathBuf>,
+        recovery_path: Option<PathBuf>,
+    ) -> Self {
         let get = |key| context.storage.and_then(|storage| storage.get_string(key));
         let mut app = Self {
             lang: if get("lang").as_deref() == Some("es-MX") {
@@ -143,6 +151,8 @@ impl App {
             after_save: None,
             close_confirmed: false,
             compact_panels: false,
+            recovery: Recovery::new(recovery_path),
+            recoverable: None,
         };
         app.set_style(&context.egui_ctx);
         if let Some(path) = input {
@@ -154,6 +164,8 @@ impl App {
             } else {
                 app.import_paths(&context.egui_ctx, vec![path]);
             }
+        } else {
+            app.list_recovery(false);
         }
         app
     }
@@ -252,6 +264,27 @@ impl App {
                 self.fit();
                 self.report(self.t("Project opened", "Proyecto abierto"), false);
             }
+            Ok(Outcome::Recovered(project, draft, name)) => {
+                let selected = project
+                    .objects
+                    .iter()
+                    .find(|item| item.visible)
+                    .map(|item| item.id);
+                self.reset_document(project, None);
+                self.next_revision += 1;
+                self.revision = self.next_revision;
+                self.recovery.adopt(draft, self.revision);
+                self.select(selected);
+                self.fit();
+                let message = self.t(
+                    "Project recovered. Save a new copy.",
+                    "Proyecto recuperado. Guarda una copia nueva.",
+                );
+                self.report(
+                    name.map_or_else(|| message.to_owned(), |name| format!("{message} · {name}")),
+                    false,
+                );
+            }
             Ok(Outcome::Saved(path)) => {
                 self.report(
                     format!("{} · {}", self.t("Saved", "Guardado"), path.display()),
@@ -259,6 +292,7 @@ impl App {
                 );
                 self.path = Some(path);
                 self.saved_revision = self.revision;
+                self.recovery.clear();
                 if let Some(next) = self.after_save.take() {
                     self.execute_next(ctx, next);
                 }
@@ -329,6 +363,7 @@ impl App {
     }
 
     fn reset_document(&mut self, project: Project, path: Option<PathBuf>) {
+        self.recovery.clear();
         self.project = project;
         self.path = path;
         self.selected = None;
@@ -482,8 +517,16 @@ impl App {
                 }
             }
             Next::Close => {
+                self.recovery.clear();
                 self.close_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Next::Recover(entry) => {
+                self.start(ctx, Job::Recover, move |_| {
+                    let name = entry.name.clone();
+                    let (draft, project) = entry.open()?;
+                    Ok(Outcome::Recovered(project, draft, name))
+                });
             }
         }
     }
@@ -503,6 +546,7 @@ impl App {
                     true,
                 );
             } else {
+                self.recoverable = None;
                 self.request_next(ctx, Next::Close);
             }
         }
@@ -512,7 +556,7 @@ impl App {
             }
             return;
         }
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.recoverable.is_some() {
             return;
         }
         let files = ctx.input(|i| {
@@ -576,6 +620,16 @@ impl App {
                 }
                 if ui.button(self.t("Save as…", "Guardar como…")).clicked() {
                     self.save_dialog(&ctx, true);
+                    ui.close();
+                }
+                if ui
+                    .button(self.t(
+                        "Recover unsaved project…",
+                        "Recuperar proyecto sin guardar…",
+                    ))
+                    .clicked()
+                {
+                    self.list_recovery(true);
                     ui.close();
                 }
             });
@@ -989,6 +1043,7 @@ impl App {
                     match worker.job {
                         Job::Import | Job::Example => self.t("Loading model…", "Cargando modelo…"),
                         Job::Open => self.t("Opening project…", "Abriendo proyecto…"),
+                        Job::Recover => self.t("Recovering project…", "Recuperando proyecto…"),
                         Job::Save => self.t("Saving project…", "Guardando proyecto…"),
                         Job::Export => self.t("Writing STL…", "Escribiendo STL…"),
                         Job::Cut => self.t("Splitting the solid…", "Dividiendo el sólido…"),
@@ -1044,7 +1099,9 @@ impl App {
     }
 
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
-        let Some(next) = self.pending else { return };
+        let Some(next) = self.pending.clone() else {
+            return;
+        };
         let modal = egui::Modal::new(egui::Id::new("unsaved")).show(ctx, |ui| {
             ui.heading(self.t("Save your changes?", "¿Guardar los cambios?"));
             ui.label(self.t(
@@ -1054,7 +1111,7 @@ impl App {
             ui.horizontal(|ui| {
                 if ui.button(self.t("Save", "Guardar")).clicked() && self.save_dialog(ctx, false) {
                     self.pending = None;
-                    self.after_save = Some(next);
+                    self.after_save = Some(next.clone());
                 }
                 if ui
                     .button(self.t("Discard changes", "Descartar cambios"))
@@ -1071,6 +1128,112 @@ impl App {
         if modal.should_close() {
             self.pending = None;
         }
+    }
+
+    fn list_recovery(&mut self, show_empty: bool) {
+        match self.recovery.entries() {
+            Ok(entries) if show_empty || !entries.is_empty() => self.recoverable = Some(entries),
+            Ok(_) => {}
+            Err(error) => self.report(
+                format!(
+                    "{} · {error}",
+                    self.t(
+                        "Could not list recovery copies",
+                        "No se pudieron consultar las copias de recuperación"
+                    )
+                ),
+                true,
+            ),
+        }
+    }
+
+    fn recovery_dialog(&mut self, ctx: &egui::Context) {
+        let Some(entries) = &self.recoverable else {
+            return;
+        };
+        let mut selected = None;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::new("recovery")).show(ctx, |ui| {
+            ui.set_width(370.0);
+            ui.heading(self.t(
+                "Recover an unsaved project",
+                "Recuperar un proyecto sin guardar",
+            ));
+            if entries.is_empty() {
+                ui.label(self.t(
+                    "There are no recovery copies.",
+                    "No hay copias de recuperación.",
+                ));
+            } else {
+                ui.label(self.t(
+                    "Choose a copy to reopen. Use Save As to keep it.",
+                    "Elige una copia para abrirla y usa Guardar como para conservarla.",
+                ));
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for entry in entries {
+                            let name = entry.name.as_deref().unwrap_or_else(|| {
+                                self.t("Untitled project", "Proyecto sin título")
+                            });
+                            let age = entry.modified.elapsed().unwrap_or_default();
+                            let seconds = age.as_secs();
+                            let time = if seconds < 60 {
+                                self.t("Less than a minute ago", "Hace menos de un minuto")
+                                    .to_owned()
+                            } else {
+                                let (count, unit) = match seconds {
+                                    60..3600 => (seconds / 60, "min"),
+                                    3600..86_400 => (seconds / 3600, "h"),
+                                    _ => (seconds / 86_400, "d"),
+                                };
+                                match self.lang {
+                                    Lang::En => format!("{count} {unit} ago"),
+                                    Lang::Es => format!("Hace {count} {unit}"),
+                                }
+                            };
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 44.0],
+                                    egui::Button::new(format!("{name}\n{time}")).wrap(),
+                                )
+                                .clicked()
+                            {
+                                selected = Some(entry.clone());
+                            }
+                        }
+                    });
+            }
+            close = ui.button(self.t("Close", "Cerrar")).clicked();
+        });
+        if close || modal.should_close() || selected.is_some() {
+            self.recoverable = None;
+        }
+        if let Some(entry) = selected {
+            self.request_next(ctx, Next::Recover(entry));
+        }
+    }
+
+    fn update_recovery(&mut self, ctx: &egui::Context) {
+        let dirty = (self.revision != self.saved_revision && !self.close_confirmed)
+            .then_some(self.revision);
+        if let Err(error) = self
+            .recovery
+            .tick(ctx, &self.project, self.path.as_deref(), dirty)
+        {
+            self.report(
+                format!(
+                    "{} · {error}",
+                    self.t(
+                        "Could not save a recovery copy",
+                        "No se pudo guardar una copia de recuperación"
+                    )
+                ),
+                true,
+            );
+        }
+        self.recovery_dialog(ctx);
     }
 }
 
@@ -1110,6 +1273,7 @@ impl eframe::App for App {
                 self.measurements_changed = false;
             }
             self.unsaved_dialog(ctx);
+            self.update_recovery(ctx);
             return;
         }
         if !compact {
@@ -1141,6 +1305,7 @@ impl eframe::App for App {
                 self.viewport(ui);
             });
         self.unsaved_dialog(ctx);
+        self.update_recovery(ctx);
     }
 }
 

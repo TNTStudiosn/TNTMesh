@@ -4,6 +4,7 @@
 mod app;
 mod calibration;
 mod decoration;
+mod recovery;
 mod render;
 mod tools;
 mod work;
@@ -29,6 +30,12 @@ fn main() -> eframe::Result {
         (explicit_portable || folder.join("portable.flag").is_file())
             .then(|| folder.join("Data").join("preferences.ron"))
     });
+    let recovery_path = persistence_path
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| eframe::storage_dir("TNTMesh"))
+        .map(|directory| directory.join("Recovery"));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("TNTMesh")
@@ -50,7 +57,7 @@ fn main() -> eframe::Result {
                 .as_ref()
                 .ok_or("A wgpu graphics adapter is required")?;
             render::init(renderer);
-            Ok(Box::new(app::App::new(context, input)))
+            Ok(Box::new(app::App::new(context, input, recovery_path)))
         }),
     );
     if let Err(error) = &result {

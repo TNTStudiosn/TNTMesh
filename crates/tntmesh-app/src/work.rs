@@ -11,11 +11,14 @@ use std::{
 use eframe::egui;
 use tntmesh_core::{Error, Project, Result};
 
+use crate::recovery::Draft;
+
 #[derive(Clone, Copy)]
 pub enum Job {
     Import,
     Example,
     Open,
+    Recover,
     Save,
     Export,
     Cut,
@@ -28,6 +31,7 @@ pub enum Job {
 pub enum Outcome {
     Edited(Project, Option<u64>, bool),
     Opened(Project, PathBuf),
+    Recovered(Project, Arc<Draft>, Option<String>),
     Saved(PathBuf),
     Exported(PathBuf),
     Validated(Vec<(String, Result<f64>)>),
@@ -83,6 +87,7 @@ impl Worker {
             Job::Import
                 | Job::Example
                 | Job::Open
+                | Job::Recover
                 | Job::Cut
                 | Job::Connector
                 | Job::Decoration
