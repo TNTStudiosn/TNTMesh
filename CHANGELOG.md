@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added mesh topology inspection, viewport highlights for problem edges, and cleanup of exact duplicate vertices and faces and zero-area triangles.
+
 ## 0.1.0-alpha.2
 
 - Added printable multilingual text and SVG outlines, with standalone extrusion and surface placement for relief, engraving and inlays.

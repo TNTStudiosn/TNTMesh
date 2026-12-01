@@ -77,6 +77,11 @@ impl Camera {
         DMat4::orthographic_rh(-w, w, -h, h, -far, far) * view
     }
 
+    pub fn projector(&self, rect: Rect) -> impl Fn(DVec3) -> Pos2 + use<> {
+        let matrix = self.matrix(rect);
+        move |point| project(matrix, rect, point)
+    }
+
     pub fn project(&self, rect: Rect, point: DVec3) -> Pos2 {
         project(self.matrix(rect), rect, point)
     }

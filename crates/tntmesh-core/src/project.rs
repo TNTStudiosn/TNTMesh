@@ -256,6 +256,24 @@ impl Project {
         Ok(model)
     }
 
+    pub fn clean_mesh_copy(&mut self, id: u64, suffix: &str) -> Result<u64> {
+        let source = self
+            .object(id)
+            .filter(|object| object.visible)
+            .ok_or(Error::Invalid("Choose a visible model to clean"))?;
+        if self.joints.iter().any(|joint| joint.pieces.contains(&id)) {
+            return Err(Error::Invalid(
+                "Clean the source mesh before cutting it into joined pieces",
+            ));
+        }
+        let clean = crate::mesh_health::cleanup(&source.mesh)?;
+        let transform = source.transform;
+        let copy = self.insert(format!("{} · {suffix}", source.name), clean)?;
+        self.object_mut(copy).expect("inserted copy").transform = transform;
+        self.object_mut(id).expect("verified source").visible = false;
+        Ok(copy)
+    }
+
     fn validate(&self) -> Result<()> {
         if self.material.chars().count() > 80 || self.material.chars().any(char::is_control) {
             return Err(Error::Invalid(

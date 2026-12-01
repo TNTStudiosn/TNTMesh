@@ -37,6 +37,8 @@ The nominal build volumes come from the manufacturer. [Elegoo Mars 5 Ultra](http
 
 Text uses [HarfRust](https://github.com/harfbuzz/harfrust) for shaping and outline extraction. SVG uses [usvg](https://github.com/linebender/resvg) with networking and external file resolution disabled. Both feed the same Manifold cross-section and extrusion code. Surface tools sample the selected tangent region and run a solid validation and wall check before replacing the visible model.
 
+The mesh inspector checks triangle connectivity after exact coordinate welding. It counts open and nonmanifold edges, inconsistent edge orientation, disconnected components, duplicates, and zero-area faces. The viewport displays a bounded sample of affected edges. Cleanup copies the mesh, removes exact duplicates and zero-area faces, and keeps the original in the project. This check does not certify self-intersection, wall thickness, or printability.
+
 ## File format
 
 The preview writes an eight-byte versioned header followed by zlib-compressed JSON. Projects store input and derived meshes, transforms, printer and material selection, cut relationships, and the exact connector dimensions used. Calibration measurements are stored in the application preferences. A same-directory temporary file is flushed before replacing the destination. Project loading bounds both on-disk and decompressed sizes and checks indices, dimensions, object IDs and relationships. The preview schema may change before 1.0.

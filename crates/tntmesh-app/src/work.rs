@@ -9,6 +9,7 @@ use std::{
 };
 
 use eframe::egui;
+use tntmesh_core::mesh_health::Topology;
 use tntmesh_core::{Error, Project, Result};
 
 use crate::recovery::Draft;
@@ -26,6 +27,8 @@ pub enum Job {
     Calibration,
     Decoration,
     Validate,
+    Diagnose,
+    Clean,
 }
 
 pub enum Outcome {
@@ -35,6 +38,7 @@ pub enum Outcome {
     Saved(PathBuf),
     Exported(PathBuf),
     Validated(Vec<(String, Result<f64>)>),
+    Diagnosed(u64, Topology),
 }
 
 #[derive(Clone, Default)]
@@ -92,6 +96,8 @@ impl Worker {
                 | Job::Connector
                 | Job::Decoration
                 | Job::Validate
+                | Job::Diagnose
+                | Job::Clean
         ) && !self.canceled()
     }
 

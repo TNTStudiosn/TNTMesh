@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 use glam::DVec3;
 use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
+use tntmesh_core::mesh_health::{EdgeProblem, Topology};
 use tntmesh_core::{Bounds, Connector, Object, Plane, Project, stl};
 
 use crate::{
@@ -85,6 +86,8 @@ pub struct App {
     pub lab: Lab,
     pub design: Design,
     pub validation: Vec<(String, tntmesh_core::Result<f64>)>,
+    pub topology: Option<(u64, Topology)>,
+    pub show_mesh_issues: bool,
     pub scale_height: f64,
     pub busy: Option<Worker>,
     drag_start: Option<Pos2>,
@@ -138,6 +141,8 @@ impl App {
             lab: Lab::default(),
             design: Design::default(),
             validation: Vec::new(),
+            topology: None,
+            show_mesh_issues: true,
             scale_height: 120.0,
             busy: None,
             drag_start: None,
@@ -246,6 +251,7 @@ impl App {
                     Job::Decoration => {
                         self.t("Printable design created", "Diseño imprimible creado")
                     }
+                    Job::Clean => self.t("Clean copy created", "Copia limpia creada"),
                     _ => "",
                 };
                 if matches!(job, Job::Cut | Job::Connector) {
@@ -307,6 +313,13 @@ impl App {
                 self.validation = results;
                 self.report(self.t("Validation complete", "Validación completa"), false);
             }
+            Ok(Outcome::Diagnosed(id, report)) => {
+                self.topology = Some((id, report));
+                self.report(
+                    self.t("Mesh analysis complete", "Diagnóstico de malla completo"),
+                    false,
+                );
+            }
             Err(error) => {
                 self.after_save = None;
                 self.report(
@@ -338,6 +351,7 @@ impl App {
         self.next_revision += 1;
         self.revision = self.next_revision;
         self.validation.clear();
+        self.topology = None;
         self.select(selected);
     }
 
@@ -346,6 +360,7 @@ impl App {
         self.revision = snapshot.revision;
         self.select(snapshot.selected);
         self.validation.clear();
+        self.topology = None;
     }
 
     fn undo(&mut self) {
@@ -371,6 +386,7 @@ impl App {
         self.undo.clear();
         self.redo.clear();
         self.validation.clear();
+        self.topology = None;
         self.revision = 0;
         self.saved_revision = 0;
         self.explode = 0.0;
@@ -844,6 +860,29 @@ impl App {
             self.visible_objects(),
             self.selected,
         );
+        if self.tool == Tool::Inspect
+            && self.show_mesh_issues
+            && let Some((id, topology)) = &self.topology
+            && self.selected == Some(*id)
+            && let Some(object) = self.project.object(*id)
+        {
+            let transform = object.transform;
+            let rotation = transform.rotation();
+            let shift = self.shift(*id);
+            let project_edge = self.camera.projector(rect);
+            for &(edge, issue) in &topology.examples {
+                let points = edge.map(|index| {
+                    let point = object.mesh.vertices()[index as usize];
+                    project_edge(rotation * (point * transform.scale) + transform.position + shift)
+                });
+                let color = match issue {
+                    EdgeProblem::Boundary => Color32::from_rgb(66, 221, 251),
+                    EdgeProblem::NonManifold => Color32::from_rgb(255, 100, 135),
+                    EdgeProblem::InconsistentWinding => Color32::from_rgb(216, 173, 255),
+                };
+                painter.line_segment(points, Stroke::new(1.75_f32, color));
+            }
+        }
         if self.busy.is_some() {
             return;
         }
@@ -1051,6 +1090,11 @@ impl App {
                             self.t("Building pin and socket…", "Creando espiga y cavidad…")
                         }
                         Job::Validate => self.t("Checking solids…", "Validando sólidos…"),
+                        Job::Diagnose => self.t("Analyzing mesh edges…", "Analizando aristas…"),
+                        Job::Clean => self.t(
+                            "Cleaning duplicate geometry…",
+                            "Eliminando geometría duplicada…",
+                        ),
                         Job::Calibration => self.t(
                             "Building calibration samples…",
                             "Generando muestras de calibración…",

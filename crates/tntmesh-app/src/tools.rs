@@ -55,7 +55,7 @@ impl App {
                 Tool::Transform => self.transform_controls(ui, id),
                 Tool::Cut => self.cut_controls(ui, id),
                 Tool::Connect => self.connector_controls(ui, id),
-                Tool::Inspect => self.inspect_controls(ui),
+                Tool::Inspect => self.inspect_controls(ui, id),
                 Tool::Calibration => return,
             }
             ui.separator();
@@ -292,7 +292,98 @@ impl App {
         }
     }
 
-    fn inspect_controls(&mut self, ui: &mut egui::Ui) {
+    fn inspect_controls(&mut self, ui: &mut egui::Ui, id: u64) {
+        if ui
+            .button(self.t("Analyze mesh edges", "Analizar aristas de la malla"))
+            .clicked()
+        {
+            let mesh = self
+                .project
+                .object(id)
+                .expect("selected object")
+                .mesh
+                .clone();
+            self.start(ui.ctx(), Job::Diagnose, move |_| {
+                Ok(Outcome::Diagnosed(
+                    id,
+                    tntmesh_core::mesh_health::analyze(&mesh)?,
+                ))
+            });
+        }
+        if let Some((_, report)) = self.topology.as_ref().filter(|(object, _)| *object == id) {
+            let lang = self.lang;
+            ui.strong(format!(
+                "{} · {}",
+                lang.t("Connected components", "Componentes conectados"),
+                report.components
+            ));
+            for (count, label, color) in [
+                (
+                    report.boundary_edges,
+                    lang.t("Open edges", "Aristas abiertas"),
+                    Color32::from_rgb(66, 221, 251),
+                ),
+                (
+                    report.non_manifold_edges,
+                    lang.t(
+                        "Edges shared by more than two faces",
+                        "Aristas con más de dos caras",
+                    ),
+                    Color32::from_rgb(255, 100, 135),
+                ),
+                (
+                    report.inconsistent_edges,
+                    lang.t("Inconsistent winding", "Orientación inconsistente"),
+                    Color32::from_rgb(216, 173, 255),
+                ),
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    let (swatch, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(7.0), egui::Sense::hover());
+                    ui.painter().circle_filled(swatch.center(), 3.5, color);
+                    ui.label(format!("{label} · {count}"));
+                });
+            }
+            for (count, label) in [
+                (
+                    report.duplicate_vertices,
+                    lang.t("Duplicate vertices", "Vértices duplicados"),
+                ),
+                (
+                    report.duplicate_faces,
+                    lang.t("Duplicate faces", "Caras duplicadas"),
+                ),
+                (
+                    report.degenerate_faces,
+                    lang.t("Zero-area faces", "Caras sin área"),
+                ),
+                (
+                    report.zero_length_edges,
+                    lang.t("Zero-length edges", "Aristas sin longitud"),
+                ),
+            ] {
+                ui.label(format!("{label} · {count}"));
+            }
+            if !report.examples.is_empty() {
+                ui.checkbox(
+                    &mut self.show_mesh_issues,
+                    lang.t("Show marked edges", "Mostrar aristas marcadas"),
+                );
+            }
+            if report.duplicate_vertices + report.duplicate_faces + report.degenerate_faces > 0
+                && ui
+                    .button(lang.t("Create clean copy", "Crear copia limpia"))
+                    .clicked()
+            {
+                let suffix = lang.t("Cleaned", "Limpia");
+                let mut project = self.project.clone();
+                self.start(ui.ctx(), Job::Clean, move |_| {
+                    let copy = project.clean_mesh_copy(id, suffix)?;
+                    Ok(Outcome::Edited(project, Some(copy), false))
+                });
+            }
+            ui.separator();
+        }
         if ui
             .button(self.t("Validate visible solids", "Validar sólidos visibles"))
             .clicked()
