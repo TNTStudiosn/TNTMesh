@@ -10,6 +10,7 @@ use tntmesh_core::{
 
 use crate::{
     app::{App, Lang},
+    dimensional::DimensionalLab,
     tools::measure,
     work::{Job, Outcome},
 };
@@ -19,6 +20,8 @@ pub struct Lab {
     pub printer: Printer,
     pub material: String,
     pub material_profile: Option<Arc<MaterialProfile>>,
+    pub dimensional: DimensionalLab,
+    dimensional_tab: bool,
     connector: Connector,
     range: Range,
     sample: Option<u16>,
@@ -35,10 +38,18 @@ impl App {
                 .size(26.)
                 .strong(),
         );
-        ui.label(lang.t(
-            "Print a reference pin and labeled sockets. Test the fit by hand, then record each result.",
-            "Imprime una espiga de referencia y cavidades etiquetadas. Prueba el ajuste a mano y registra cada resultado.",
-        ));
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(
+                &mut self.lab.dimensional_tab,
+                false,
+                lang.t("Connector fit", "Ajuste de conectores"),
+            );
+            ui.selectable_value(
+                &mut self.lab.dimensional_tab,
+                true,
+                lang.t("Dimensional accuracy", "Precisión dimensional"),
+            );
+        });
         ui.add_space(16.);
         ui.group(|ui| {
             ui.heading(lang.t("Printer and material", "Impresora y material"));
@@ -105,6 +116,15 @@ impl App {
             });
         });
         ui.add_space(8.);
+        if self.lab.dimensional_tab {
+            self.dimensional_lab(ui);
+            return;
+        }
+
+        ui.label(lang.t(
+            "Print a reference pin and labeled sockets. Test the fit by hand, then record each result.",
+            "Imprime una espiga de referencia y cavidades etiquetadas. Prueba el ajuste a mano y registra cada resultado.",
+        ));
         ui.group(|ui| {
             ui.heading(lang.t("Sample geometry", "Geometría de la muestra"));
             let spec = &mut self.lab.connector;

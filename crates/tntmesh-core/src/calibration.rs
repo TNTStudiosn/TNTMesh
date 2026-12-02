@@ -75,17 +75,11 @@ pub struct Key {
 impl Key {
     pub fn vertical(printer: &Printer, material: &str, connector: Connector) -> Option<Self> {
         connector.validate().ok()?;
-        let material = material.trim();
-        if material.is_empty()
-            || material.chars().count() > 80
-            || material.chars().any(char::is_control)
-        {
-            return None;
-        }
+        let material = material_label(material)?;
         let hundredths = |value: f64| (value * 100.0).round() as u16;
         Some(Self {
             printer: printer.clone(),
-            material: material.to_lowercase(),
+            material,
             material_profile: None,
             hexagonal: connector.hexagonal,
             width: hundredths(connector.diameter),
@@ -109,6 +103,12 @@ impl Key {
     pub fn printer_name(&self) -> &str {
         self.printer.name()
     }
+}
+
+pub(crate) fn material_label(material: &str) -> Option<String> {
+    let material = material.trim();
+    (!material.is_empty() && crate::print_layout::valid_material(material))
+        .then(|| material.to_lowercase())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

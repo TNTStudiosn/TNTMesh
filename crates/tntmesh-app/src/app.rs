@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 use glam::DVec3;
 use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
+use tntmesh_core::dimensional::Measurements as DimensionalMeasurements;
 use tntmesh_core::material::MaterialLibrary;
 use tntmesh_core::mesh_health::{EdgeProblem, Topology};
 use tntmesh_core::print_layout::{PrintAssignment, PrintStatus};
@@ -98,6 +99,7 @@ pub struct App {
     pub connector_at: Option<DVec3>,
     pub fit_key: Option<CalibrationKey>,
     pub measurements: Measurements,
+    pub dimensional_measurements: DimensionalMeasurements,
     pub measurements_changed: bool,
     pub lab: Lab,
     pub design: Design,
@@ -177,6 +179,10 @@ impl App {
                 .and_then(|storage| eframe::get_value(storage, "calibrations-v1"))
                 .unwrap_or_default(),
             measurements_changed: false,
+            dimensional_measurements: context
+                .storage
+                .and_then(|storage| eframe::get_value(storage, "dimensional-calibrations-v1"))
+                .unwrap_or_default(),
             lab: Lab::default(),
             design: Design::default(),
             validation: Vec::new(),
@@ -1515,6 +1521,11 @@ impl eframe::App for App {
         storage.set_string("lang", self.t("en", "es-MX").to_owned());
         storage.set_string("light", self.light.to_string());
         eframe::set_value(storage, "calibrations-v1", &self.measurements);
+        eframe::set_value(
+            storage,
+            "dimensional-calibrations-v1",
+            &self.dimensional_measurements,
+        );
         eframe::set_value(storage, "printers-v1", &self.printers);
         eframe::set_value(storage, "materials-v1", &self.materials);
     }
@@ -1574,6 +1585,11 @@ impl eframe::App for App {
                 && let Some(storage) = frame.storage_mut()
             {
                 eframe::set_value(storage, "calibrations-v1", &self.measurements);
+                eframe::set_value(
+                    storage,
+                    "dimensional-calibrations-v1",
+                    &self.dimensional_measurements,
+                );
                 storage.flush();
                 self.measurements_changed = false;
             }

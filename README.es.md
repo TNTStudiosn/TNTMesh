@@ -23,6 +23,8 @@ A partir de alpha 3, cambia de **Ensamblaje** a **Camas de impresión** para ori
 
 En **Laboratorio de calibración**, exporta una espiga de referencia y las cavidades etiquetadas como STL. Imprímelas en vertical, prueba el ajuste y registra el resultado. Elige **Usar impresora y material en el proyecto** para aplicar la holgura medida a nuevos conectores verticales con la misma forma, ancho, largo y holgura axial.
 
+En la versión de desarrollo, elige **Precisión dimensional** en el laboratorio para exportar una probeta XYZ grabada. Alinea las marcas X e Y con los ejes del laminador. Tras la impresión y el acabado, usa un calibrador para medir cada brazo entre sus extremos y la altura en el centro. Registra los ejes que mediste para consultar su desviación con esa impresora y ese material.
+
 A partir de alpha 4, selecciona una pieza en **Camas de impresión** y abre **Asignación de impresión** para elegir impresora, material y color. Las piezas sin impresora o material asignado heredan los valores del proyecto. En **Agrupación y valores iniciales** puedes agrupar por material, color y rangos de 25 mm en cada eje. **Distribuir** separa las piezas por impresora y usa el volumen de cada una.
 
 **Exportar cama → Archivo 3MF** guarda cada sólido cerrado como un objeto separado en un mismo archivo. Conserva las posiciones en la cama, los nombres, las etiquetas de material y los colores de vista previa. **Exportar** en **Ensamblaje** conserva las posiciones relativas de las piezas ensambladas. Elige **Piezas STL** para obtener archivos de geometría separados. Configura el proceso de impresión en tu laminador.

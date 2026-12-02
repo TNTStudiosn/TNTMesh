@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added a labeled XYZ calibration coupon with a configurable nominal size and separate axis measurements by printer and material.
+
 ## 0.1.0-alpha.5
 
 - Added a printer manager with factory presets, editable FDM and resin profiles, favorites, a default for new projects, and JSON import and export.

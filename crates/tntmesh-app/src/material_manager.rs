@@ -7,6 +7,7 @@ use tntmesh_core::{
 use crate::{
     app::{App, Lang, Tool},
     calibration::fit_name,
+    dimensional::reading_summary,
 };
 
 #[derive(Default)]
@@ -381,8 +382,10 @@ impl App {
                         .labelled_by(label.id);
 
                         ui.add_space(12.0);
-                        let results = self.measurements.for_material(profile);
-                        let count = results.count();
+                        let fit_count = self.measurements.for_material(profile).count();
+                        let dimension_count =
+                            self.dimensional_measurements.for_material(profile).count();
+                        let count = fit_count + dimension_count;
                         ui.collapsing(
                             format!(
                                 "{} ({count})",
@@ -391,9 +394,12 @@ impl App {
                             |ui| {
                                 if count == 0 {
                                     ui.weak(lang.t(
-                                "Record test fits in Calibration to see them here.",
-                                "Registra pruebas de ajuste en Calibración para verlas aquí.",
-                            ));
+                                        "Record results in Calibration to see them here.",
+                                        "Registra resultados en Calibración para verlos aquí.",
+                                    ));
+                                }
+                                if fit_count > 0 {
+                                    ui.strong(lang.t("Connector fit", "Ajuste de conectores"));
                                 }
                                 for (key, gap, fit) in self.measurements.for_material(profile) {
                                     ui.label(format!(
@@ -402,6 +408,16 @@ impl App {
                                         f64::from(gap) / 100.0,
                                         fit_name(lang, fit)
                                     ));
+                                }
+                                if dimension_count > 0 {
+                                    ui.strong(
+                                        lang.t("Dimensional accuracy", "Precisión dimensional"),
+                                    );
+                                }
+                                for (key, reading) in
+                                    self.dimensional_measurements.for_material(profile)
+                                {
+                                    ui.label(reading_summary(lang, key, reading));
                                 }
                             },
                         );

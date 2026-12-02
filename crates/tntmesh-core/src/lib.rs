@@ -2,6 +2,7 @@
 
 pub mod calibration;
 pub mod decoration;
+pub mod dimensional;
 mod geometry;
 pub mod material;
 pub mod mesh_health;

@@ -23,6 +23,8 @@ Starting with alpha 3, switch from **Assembly** to **Print layout** to orient pa
 
 Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
 
+In the development build, choose **Dimensional accuracy** in Calibration Lab to export an engraved XYZ coupon. Align the X and Y marks with the slicer axes. After printing and finishing, use calipers to measure across each marked arm and the height of the center. Enter any measured axes to record the difference from the nominal size for that printer and material.
+
 Starting with alpha 4, select a part in **Print layout** and use **Print assignment** to set its printer, material and color. Parts without a printer or material assignment use the project defaults. Open **Grouping and defaults** to group by material, color and 25 mm bands on each axis. **Auto arrange** separates printers into different beds and uses each printer’s build volume.
 
 **Export bed → 3MF file** saves each closed solid as a separate object in one file. The file retains positions on the bed, names, material labels and preview colors. **Export** in the Assembly workspace preserves the relative positions of the assembled parts. Choose **STL pieces** for separate geometry files. Select the print process settings in your slicer.
