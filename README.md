@@ -23,7 +23,7 @@ Starting with alpha 3, switch from **Assembly** to **Print layout** to orient pa
 
 Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
 
-In the development build, choose **Dimensional accuracy** in Calibration Lab to export an engraved XYZ coupon. Align the X and Y marks with the slicer axes. After printing and finishing, use calipers to measure across each marked arm and the height of the center. Enter any measured axes to record the difference from the nominal size for that printer and material.
+Starting with alpha 6, choose **Dimensional accuracy** in Calibration Lab to export an engraved XYZ coupon. Align the X and Y marks with the slicer axes. After printing and finishing, use calipers to measure across each marked arm and the height of the center. Enter any measured axes to record the difference from the nominal size for that printer and material.
 
 Starting with alpha 4, select a part in **Print layout** and use **Print assignment** to set its printer, material and color. Parts without a printer or material assignment use the project defaults. Open **Grouping and defaults** to group by material, color and 25 mm bands on each axis. **Auto arrange** separates printers into different beds and uses each printer’s build volume.
 
@@ -37,7 +37,7 @@ Open **Materials** and choose a resin or filament template. Enter your product's
 
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 
-In the development build, use **Shapes** to start a project with a box, sphere, cylinder, cone, torus, prism, pyramid, capsule, tube, ring, plate, or rounded box. Enter its dimensions and choose **Add shape** to create a closed mesh on the bed. Use **Transform** to position it and **Export** to save it as a printable part.
+Starting with alpha 6, use **Shapes** to start a project with a box, sphere, cylinder, cone, torus, prism, pyramid, capsule, tube, ring, plate, or rounded box. Enter its dimensions and choose **Add shape** to create a closed mesh on the bed. Use **Transform** to position it and **Export** to save it as a printable part.
 
 Open **Boolean** and choose two visible, closed solids. **Divide target** splits the target into the volume inside the tool and the volume outside it. **Extract shared region** also keeps any volume outside the target from the tool. Use **Preview operation** to inspect the result, then select a result name to isolate it. After **Apply operation**, the resulting pieces are visible and the project retains both original meshes.
 

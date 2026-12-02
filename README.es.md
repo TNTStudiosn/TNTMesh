@@ -23,7 +23,7 @@ A partir de alpha 3, cambia de **Ensamblaje** a **Camas de impresión** para ori
 
 En **Laboratorio de calibración**, exporta una espiga de referencia y las cavidades etiquetadas como STL. Imprímelas en vertical, prueba el ajuste y registra el resultado. Elige **Usar impresora y material en el proyecto** para aplicar la holgura medida a nuevos conectores verticales con la misma forma, ancho, largo y holgura axial.
 
-En la versión de desarrollo, elige **Precisión dimensional** en el laboratorio para exportar una probeta XYZ grabada. Alinea las marcas X e Y con los ejes del laminador. Tras la impresión y el acabado, usa un calibrador para medir cada brazo entre sus extremos y la altura en el centro. Registra los ejes que mediste para consultar su desviación con esa impresora y ese material.
+A partir de alpha 6, elige **Precisión dimensional** en el laboratorio para exportar una probeta XYZ grabada. Alinea las marcas X e Y con los ejes del laminador. Tras la impresión y el acabado, usa un calibrador para medir cada brazo entre sus extremos y la altura en el centro. Registra los ejes que mediste para consultar su desviación con esa impresora y ese material.
 
 A partir de alpha 4, selecciona una pieza en **Camas de impresión** y abre **Asignación de impresión** para elegir impresora, material y color. Las piezas sin impresora o material asignado heredan los valores del proyecto. En **Agrupación y valores iniciales** puedes agrupar por material, color y rangos de 25 mm en cada eje. **Distribuir** separa las piezas por impresora y usa el volumen de cada una.
 
@@ -37,7 +37,7 @@ Selecciona una pieza con un aviso de cama y usa **Adaptar a la impresora** para 
 
 En **Texto y SVG**, crea una pieza independiente o elige **Relieve**, **Grabado** o **Incrustación** y haz clic en una superficie. Aplica el diseño antes de cortar el modelo. Una incrustación se exporta como una pieza aparte junto al modelo modificado.
 
-En la versión de desarrollo, usa **Formas** para empezar con una caja, esfera, cilindro, cono, toroide, prisma, pirámide, cápsula, tubo, anillo, placa o caja redondeada. Define sus dimensiones y elige **Añadir forma** para crear una malla cerrada sobre la cama. Usa **Transformar** para colocarla y **Exportar** para guardarla como pieza imprimible.
+A partir de alpha 6, usa **Formas** para empezar con una caja, esfera, cilindro, cono, toroide, prisma, pirámide, cápsula, tubo, anillo, placa o caja redondeada. Define sus dimensiones y elige **Añadir forma** para crear una malla cerrada sobre la cama. Usa **Transformar** para colocarla y **Exportar** para guardarla como pieza imprimible.
 
 Abre **Booleanos** y elige dos sólidos cerrados visibles. **Dividir objetivo** separa el volumen de la pieza objetivo que queda dentro de la herramienta del que queda fuera. **Extraer región común** conserva también el volumen de la herramienta que queda fuera del objetivo, si existe. Usa **Previsualizar operación** y selecciona el nombre de un resultado para aislarlo. Al aplicar la operación, las piezas resultantes quedan visibles y el proyecto conserva las dos mallas originales.
 
