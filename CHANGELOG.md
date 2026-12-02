@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added a printer manager with factory presets, editable FDM and resin profiles, favorites, a default for new projects, and JSON import and export.
+- Added rectangular and circular bed checks, side and top margins, excluded regions, and profile-based origins for STL. Projects retain copies of their custom printer settings.
+- Added per-part printer fitting across right-angle orientations, with a separate bed when needed.
+
 ## 0.1.0-alpha.4
 
 - Added per-part printer, material and color assignments. Automatic layout uses each assigned printer's volume and can group beds by material, color and 25 mm dimension bands.

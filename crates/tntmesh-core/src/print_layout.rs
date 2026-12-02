@@ -3,6 +3,7 @@ use std::f64::consts::FRAC_PI_2;
 use glam::{DQuat, DVec2, DVec3, EulerRot};
 use serde::{Deserialize, Serialize};
 
+use crate::printer::BuildVolume;
 use crate::{
     Error, Object, Printer, Project, Result, Transform, model::Bounds, project::MAX_OBJECTS,
 };
@@ -45,6 +46,9 @@ impl PrintAssignment {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if let Some(printer) = &self.printer {
+            printer.validate()?;
+        }
         if self.material.as_deref().is_some_and(|name| {
             !valid_material(name) || name.trim().is_empty() || name.trim() != name
         }) {
@@ -137,8 +141,12 @@ impl PrintStatus {
 }
 
 impl Project {
-    pub fn part_printer(&self, object: &Object) -> Printer {
-        object.print_assignment.printer.unwrap_or(self.printer)
+    pub fn part_printer<'a>(&'a self, object: &'a Object) -> &'a Printer {
+        object
+            .print_assignment
+            .printer
+            .as_ref()
+            .unwrap_or(&self.printer)
     }
 
     pub fn part_material<'a>(&'a self, object: &'a Object) -> &'a str {
@@ -149,10 +157,10 @@ impl Project {
             .unwrap_or(&self.material)
     }
 
-    pub fn bed_printer(&self, plate: usize) -> Printer {
+    pub fn bed_printer(&self, plate: usize) -> &Printer {
         self.bed_parts(plate)
             .next()
-            .map_or(self.printer, |object| self.part_printer(object))
+            .map_or(&self.printer, |object| self.part_printer(object))
     }
 
     pub fn bed_parts(&self, plate: usize) -> impl Iterator<Item = &Object> {
@@ -164,7 +172,7 @@ impl Project {
     fn print_group(&self, object: &Object, size: DVec3) -> PrintGroup {
         let grouping = self.print_grouping;
         PrintGroup {
-            printer: self.part_printer(object),
+            printer: self.part_printer(object).clone(),
             material: grouping
                 .material
                 .then(|| self.part_material(object).trim().to_lowercase()),
@@ -187,12 +195,11 @@ impl Project {
             .map(|object| {
                 let bounds = object.print_transform().bounds(&object.mesh);
                 let group = self.print_group(object, bounds.size());
-                let printer = group.printer;
                 mixed |= *first_group.get_or_insert_with(|| group.clone()) != group;
                 PrintStatus {
                     id: object.id,
                     bounds,
-                    outside: !printer.contains(bounds),
+                    outside: !group.printer.contains(bounds),
                     floating: bounds.min.z > TOLERANCE,
                     clearance: false,
                     mixed: false,
@@ -203,13 +210,7 @@ impl Project {
             let (others, tail) = parts.split_at_mut(index);
             let part = &mut tail[0];
             for other in others {
-                let a = part.bounds;
-                let b = other.bounds;
-                let distance = (a.min - b.max).max(b.min - a.max).truncate();
-                // XY footprint spacing is deliberately conservative for irregular parts.
-                let overlap = distance.cmplt(DVec2::splat(-TOLERANCE)).all();
-                let too_close = distance.max(DVec2::ZERO).length() + TOLERANCE < self.print_gap;
-                if overlap || too_close {
+                if footprints_conflict(part.bounds, other.bounds, self.print_gap) {
                     part.clearance = true;
                     other.clearance = true;
                 }
@@ -238,7 +239,8 @@ impl Project {
             let original = Orientation::new(object, transform);
             let footprint = original.bounds.size();
             let group = self.print_group(object, footprint);
-            let size = group.printer.size();
+            group.printer.validate()?;
+            let size = group.printer.bed().usable().size();
             let (x, y, z) =
                 (DQuat::from_rotation_z(FRAC_PI_2) * transform.rotation()).to_euler(EulerRot::XYZ);
             transform.rotation_deg = DVec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
@@ -250,7 +252,7 @@ impl Project {
             if orientations.is_empty() {
                 return Err(Error::PrintVolume {
                     part: object.name.clone(),
-                    printer: group.printer.name(),
+                    printer: group.printer.name().to_owned(),
                 });
             }
             pieces.push(PreparedPart {
@@ -275,28 +277,28 @@ impl Project {
         } in pieces
         {
             keep_going()?;
-            let size = group.printer.size().truncate();
-            let available = size + DVec2::splat(TOLERANCE);
+            let volume = group.printer.bed();
             let (plate, origin, orientation) = match beds
                 .iter_mut()
                 .enumerate()
                 .filter(|(_, (setup, _))| setup == &group)
                 .find_map(|(plate, (_, bed))| {
-                    bed.place(&orientations, available, self.print_gap)
+                    bed.place_in(&orientations, volume, self.print_gap)
                         .map(|(origin, orientation)| (plate, origin, orientation))
                 }) {
                 Some(placement) => placement,
                 None => {
                     let mut bed = Bed::default();
-                    let (origin, orientation) =
-                        bed.place(&orientations, available, self.print_gap).ok_or(
-                            Error::Invalid("A part could not be arranged on an empty print bed"),
-                        )?;
+                    let (origin, orientation) = bed
+                        .place_in(&orientations, volume, self.print_gap)
+                        .ok_or_else(|| Error::PrintVolume {
+                            part: self.objects[index].name.clone(),
+                            printer: group.printer.name().to_owned(),
+                        })?;
                     beds.push((group, bed));
                     (beds.len() - 1, origin, orientation)
                 }
             };
-            let origin = origin - size * 0.5;
             let placement = PrintPlacement {
                 plate,
                 position: origin.extend(0.0) - orientation.bounds.min,
@@ -310,6 +312,115 @@ impl Project {
         }
         Ok(())
     }
+
+    pub fn fit_print_part(&mut self, id: u64, checkpoint: impl Fn() -> Result<()>) -> Result<()> {
+        let object = self
+            .object(id)
+            .filter(|object| object.visible)
+            .ok_or(Error::Invalid("Select a visible part to fit"))?;
+        let current = object.print_placement();
+        let mut transform = object.print_transform();
+        let printer = self.part_printer(object);
+        printer.validate()?;
+        let volume = printer.bed();
+        let mut existing = Vec::new();
+        for other in self.bed_parts(current.plate).filter(|other| other.id != id) {
+            checkpoint()?;
+            let bounds = other.print_transform().bounds(&other.mesh);
+            existing.push((bounds, self.print_group(other, bounds.size())));
+        }
+
+        let compatible = |bounds: Bounds| {
+            let setup = self.print_group(object, bounds.size());
+            existing.iter().all(|(_, group)| *group == setup)
+        };
+        let current_bounds = transform.bounds(&object.mesh);
+        if current_bounds.min.z.abs() <= TOLERANCE
+            && volume.fit(current_bounds).fits()
+            && compatible(current_bounds)
+            && existing
+                .iter()
+                .all(|(bounds, _)| !footprints_conflict(current_bounds, *bounds, self.print_gap))
+        {
+            return Ok(());
+        }
+
+        let mut bed = Bed {
+            placed: existing.iter().map(|(bounds, _)| *bounds).collect(),
+            ..Bed::default()
+        };
+        transform.position = DVec3::ZERO;
+        let rotation = transform.rotation();
+        let ninety = std::f64::consts::FRAC_PI_2;
+        let faces = [
+            DQuat::IDENTITY,
+            DQuat::from_rotation_x(ninety),
+            DQuat::from_rotation_x(-ninety),
+            DQuat::from_rotation_x(2.0 * ninety),
+            DQuat::from_rotation_y(ninety),
+            DQuat::from_rotation_y(-ninety),
+        ];
+        let mut sampled = Vec::new();
+        let mut found = None;
+        'orientations: for (face, rotation_face) in faces.into_iter().enumerate() {
+            for turn in 0..4 {
+                checkpoint()?;
+                if face != 0 || turn != 0 {
+                    let turned =
+                        DQuat::from_rotation_z(f64::from(turn) * ninety) * rotation_face * rotation;
+                    let (x, y, z) = turned.to_euler(EulerRot::XYZ);
+                    transform.rotation_deg =
+                        DVec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
+                }
+                let orientation = Orientation::new(object, transform);
+                if (orientation.bounds.size() - volume.usable().size()).max_element() > TOLERANCE {
+                    continue;
+                }
+                if compatible(orientation.bounds)
+                    && let Some((position, _)) =
+                        bed.place_near_parts(&[orientation], volume, self.print_gap)
+                {
+                    found = Some((current.plate, position, orientation));
+                    break 'orientations;
+                }
+                sampled.push(orientation);
+            }
+        }
+
+        if found.is_none() && !existing.is_empty() {
+            let used: std::collections::HashSet<_> = self
+                .objects
+                .iter()
+                .filter(|other| other.visible && other.id != id)
+                .map(|other| other.print_placement().plate)
+                .collect();
+            if let Some(new_plate) = (0..MAX_PLATES).find(|plate| !used.contains(plate)) {
+                found = Bed::default()
+                    .place_in(&sampled, volume, self.print_gap)
+                    .map(|(position, orientation)| (new_plate, position, orientation));
+            }
+        }
+        let (plate, position, orientation) = found.ok_or_else(|| Error::PrintVolume {
+            part: object.name.clone(),
+            printer: printer.name().to_owned(),
+        })?;
+        checkpoint()?;
+        let placement = PrintPlacement {
+            plate,
+            position: position.extend(0.0) - orientation.bounds.min,
+            rotation_deg: orientation.rotation_deg,
+        };
+        placement.validate(object.transform.scale)?;
+        self.object_mut(id).expect("verified visible part").print = Some(placement);
+        Ok(())
+    }
+}
+
+fn footprints_conflict(a: Bounds, b: Bounds, gap: f64) -> bool {
+    let distance = (a.min - b.max).max(b.min - a.max).truncate();
+    // XY footprint spacing is deliberately conservative for irregular parts.
+    distance.cmplt(DVec2::splat(-TOLERANCE)).all()
+        || distance.max(DVec2::ZERO).length() + TOLERANCE < gap
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -330,11 +441,90 @@ struct PreparedPart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::printer::{BedShape, Exclusion, PrinterProfile};
     use crate::{Mesh, geometry::from_solid, load, save, stl};
     use manifold_csg::Manifold;
 
     fn block(x: f64, y: f64, z: f64) -> Result<Mesh> {
         from_solid(&Manifold::cube(x, y, z, false))
+    }
+
+    #[test]
+    fn fit_reorients_a_tall_part_without_rescaling_or_touching_other_parts() -> Result<()> {
+        let mut project = Project::default();
+        let tall = project.add("Tall".into(), block(19.0, 22.0, 170.0)?, true)?;
+        let neighbor = project.add("Separate job".into(), block(20.0, 20.0, 20.0)?, true)?;
+        let profile = PrinterProfile {
+            name: "Wide plate".into(),
+            size_um: [230_000, 120_000, 130_000],
+            ..PrinterProfile::default()
+        };
+        project.printer = Printer::Custom(std::sync::Arc::new(profile));
+        project
+            .object_mut(neighbor)
+            .unwrap()
+            .print_assignment
+            .printer = Some(Printer::BambuA1Mini);
+        let placement = project.object(neighbor).unwrap().print_placement();
+        let assembly = project.object(tall).unwrap().transform;
+        project.fit_print_part(tall, || Ok(()))?;
+        let fitted = project.object(tall).unwrap();
+        assert_eq!(fitted.transform, assembly);
+        assert_eq!(
+            project.object(neighbor).unwrap().print_placement(),
+            placement
+        );
+        assert_ne!(fitted.print_placement().plate, placement.plate);
+        assert!(project.print_status(fitted.print_placement().plate)[0].ready_to_export());
+        let dimensions = fitted.print_transform().bounds(&fitted.mesh).size();
+        assert!((dimensions.x - 170.0).abs() < 1e-7);
+        assert!(dimensions.z <= 22.0 + 1e-7);
+        Ok(())
+    }
+
+    #[test]
+    fn arranges_around_exclusions_and_respects_circular_boundaries() -> Result<()> {
+        let profile = PrinterProfile {
+            name: "Round plate".into(),
+            shape: BedShape::Circle,
+            size_um: [150_000, 150_000, 100_000],
+            xy_margin_um: 5000,
+            top_margin_um: 8000,
+            exclusions: vec![Exclusion {
+                start_um: [65_000, 65_000],
+                size_um: [20_000, 20_000],
+            }],
+            ..PrinterProfile::default()
+        };
+        let printer = Printer::Custom(std::sync::Arc::new(profile));
+        let bad = printer.bed().fit(Bounds {
+            min: DVec3::new(40.0, 40.0, 0.0),
+            max: DVec3::new(65.0, 65.0, 93.0),
+        });
+        assert_eq!(bad.axes, [false, false, true]);
+        assert!(bad.circular_edge && !bad.excluded);
+        assert!(
+            printer
+                .bed()
+                .fit(Bounds {
+                    min: DVec3::new(-1.0, -1.0, 0.0),
+                    max: DVec3::ONE,
+                })
+                .excluded
+        );
+
+        for printer in [printer, Printer::BambuP1s] {
+            let mut project = Project::default();
+            project.printer = printer;
+            for size in [26.0, 32.0, 35.0] {
+                project.add(format!("Block {size}"), block(size, 29.0, 22.0)?, false)?;
+            }
+            project.arrange_print(|| Ok(()))?;
+            let bed = project.print_status(0);
+            assert_eq!(bed.len(), 3);
+            assert!(bed.iter().all(|part| part.ready_to_export()));
+        }
+        Ok(())
     }
 
     #[test]
@@ -491,7 +681,7 @@ mod tests {
         );
         assert_eq!(
             project.bed_printer(bed_for(&project, printer)),
-            Printer::BambuA1Mini
+            &Printer::BambuA1Mini
         );
         for bed in [first_bed, beds[0], beds[1], beds[2], beds[3]] {
             assert!(
@@ -548,6 +738,7 @@ impl Orientation {
 #[derive(Default)]
 struct Bed {
     shelves: Vec<Shelf>,
+    placed: Vec<Bounds>,
 }
 
 struct Shelf {
@@ -557,6 +748,89 @@ struct Shelf {
 }
 
 impl Bed {
+    fn place_in(
+        &mut self,
+        orientations: &[Orientation],
+        volume: BuildVolume<'_>,
+        gap: f64,
+    ) -> Option<(DVec2, Orientation)> {
+        let usable = volume.usable();
+        if volume.is_simple_rectangle() {
+            return self
+                .place(
+                    orientations,
+                    usable.size().truncate() + DVec2::splat(TOLERANCE),
+                    gap,
+                )
+                .map(|(origin, orientation)| (origin + usable.min.truncate(), orientation));
+        }
+        self.place_near_parts(orientations, volume, gap)
+    }
+
+    fn place_near_parts(
+        &mut self,
+        orientations: &[Orientation],
+        volume: BuildVolume<'_>,
+        gap: f64,
+    ) -> Option<(DVec2, Orientation)> {
+        let usable = volume.usable();
+        for &orientation in orientations {
+            let size = orientation.bounds.size();
+            let min = usable.min.truncate();
+            let max = (usable.max - size).truncate().max(min);
+            let x = |fraction| min.x + (max.x - min.x) * fraction;
+            let y = |fraction| min.y + (max.y - min.y) * fraction;
+            let around = self
+                .placed
+                .iter()
+                .copied()
+                .chain(volume.excluded_regions())
+                .flat_map(|other| {
+                    let a = other.min.truncate();
+                    let b = other.max.truncate();
+                    let sx = size.x;
+                    let sy = size.y;
+                    [
+                        DVec2::new(b.x + gap, a.y),
+                        DVec2::new(b.x + gap, b.y - sy),
+                        DVec2::new(a.x - sx - gap, a.y),
+                        DVec2::new(a.x - sx - gap, b.y - sy),
+                        DVec2::new(a.x, b.y + gap),
+                        DVec2::new(b.x - sx, b.y + gap),
+                        DVec2::new(a.x, a.y - sy - gap),
+                        DVec2::new(b.x - sx, a.y - sy - gap),
+                        DVec2::new(b.x + gap, min.y),
+                        DVec2::new(min.x, b.y + gap),
+                    ]
+                });
+            let grid = (0..=8).flat_map(|row| {
+                (0..=8).map(move |column| {
+                    DVec2::new(x(f64::from(column) / 8.0), y(f64::from(row) / 8.0))
+                })
+            });
+            let placed = std::iter::once(min)
+                .chain(around)
+                .chain(std::iter::once(DVec2::new(x(0.5), y(0.5))))
+                .chain(grid)
+                .map(|position| Bounds {
+                    min: position.extend(0.0),
+                    max: position.extend(0.0) + size,
+                })
+                .find(|candidate| {
+                    volume.fit(*candidate).fits()
+                        && self
+                            .placed
+                            .iter()
+                            .all(|other| !footprints_conflict(*candidate, *other, gap))
+                });
+            if let Some(bounds) = placed {
+                self.placed.push(bounds);
+                return Some((bounds.min.truncate(), orientation));
+            }
+        }
+        None
+    }
+
     fn place(
         &mut self,
         orientations: &[Orientation],

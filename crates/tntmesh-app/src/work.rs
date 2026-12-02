@@ -31,6 +31,7 @@ pub enum Job {
     Diagnose,
     Clean,
     Arrange,
+    FitPrinter,
 }
 
 pub enum Outcome {
@@ -101,6 +102,7 @@ impl Worker {
                 | Job::Diagnose
                 | Job::Clean
                 | Job::Arrange
+                | Job::FitPrinter
                 | Job::Export3mf
         ) && !self.canceled()
     }

@@ -43,8 +43,9 @@ impl App {
                 egui::ComboBox::from_id_salt("calibration-printer")
                     .selected_text(lab.printer.name())
                     .show_ui(ui, |ui| {
-                        for printer in Printer::ALL {
-                            ui.selectable_value(&mut lab.printer, printer, printer.name());
+                        for printer in self.printers.choices() {
+                            let name = printer.name().to_owned();
+                            ui.selectable_value(&mut lab.printer, printer, name);
                         }
                     });
                 ui.label(lang.t("Material", "Material"));
@@ -54,6 +55,19 @@ impl App {
                         .desired_width(210.)
                         .hint_text(lang.t("e.g. Standard resin", "Ej. Resina estándar")),
                 );
+                if !lab.printer.material_names().is_empty() {
+                    ui.menu_button(
+                        lang.t("Use profile material", "Usar material del perfil"),
+                        |ui| {
+                            for material in lab.printer.material_names() {
+                                if ui.button(material).clicked() {
+                                    lab.material.clone_from(material);
+                                    ui.close();
+                                }
+                            }
+                        },
+                    );
+                }
             });
         });
         ui.add_space(8.);
@@ -98,7 +112,7 @@ impl App {
         });
         ui.add_space(8.);
         let samples = self.lab.range.samples();
-        let key = Key::vertical(self.lab.printer, &self.lab.material, self.lab.connector);
+        let key = Key::vertical(&self.lab.printer, &self.lab.material, self.lab.connector);
         if self.lab.result_key != key {
             self.lab.result_key = key.clone();
             self.lab.sample = None;
@@ -212,7 +226,7 @@ impl App {
                     .clicked()
                 {
                     let mut project = self.project.clone();
-                    project.printer = self.lab.printer;
+                    project.printer = self.lab.printer.clone();
                     project.material = self.lab.material.trim().to_owned();
                     if project.printer != self.project.printer
                         || project.material != self.project.material

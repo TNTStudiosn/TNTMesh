@@ -70,7 +70,7 @@ pub struct Key {
 }
 
 impl Key {
-    pub fn vertical(printer: Printer, material: &str, connector: Connector) -> Option<Self> {
+    pub fn vertical(printer: &Printer, material: &str, connector: Connector) -> Option<Self> {
         connector.validate().ok()?;
         let material = material.trim();
         if material.is_empty()
@@ -81,7 +81,7 @@ impl Key {
         }
         let hundredths = |value: f64| (value * 100.0).round() as u16;
         Some(Self {
-            printer,
+            printer: printer.clone(),
             material: material.to_lowercase(),
             hexagonal: connector.hexagonal,
             width: hundredths(connector.diameter),
@@ -292,7 +292,7 @@ mod tests {
         let mut connector = Connector::default();
         let material = "Standard resin";
         let printer = Printer::Mars5Ultra;
-        let key = Key::vertical(printer, material, connector).expect("valid key");
+        let key = Key::vertical(&printer, material, connector).expect("valid key");
         let mut profile = Measurements::default();
         profile.record(key.clone(), 10, Fit::Tight)?;
         profile.record(key.clone(), 25, Fit::Correct)?;
@@ -302,13 +302,15 @@ mod tests {
         assert_eq!(restored.result(&key, 30), Some(Fit::Loose));
         assert!(
             restored
-                .clearance(&Key::vertical(printer, "ABS-like resin", connector).expect("valid key"))
+                .clearance(
+                    &Key::vertical(&printer, "ABS-like resin", connector).expect("valid key")
+                )
                 .is_none()
         );
         assert!(
             restored
                 .clearance(
-                    &Key::vertical(Printer::BambuA1Mini, material, connector).expect("valid key")
+                    &Key::vertical(&Printer::BambuA1Mini, material, connector).expect("valid key")
                 )
                 .is_none()
         );
@@ -318,7 +320,7 @@ mod tests {
         };
         assert!(
             restored
-                .clearance(&Key::vertical(printer, material, different).expect("valid key"))
+                .clearance(&Key::vertical(&printer, material, different).expect("valid key"))
                 .is_none()
         );
         connector.radial_clearance = restored.clearance(&key).expect("stored correct fit");

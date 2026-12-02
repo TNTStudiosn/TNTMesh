@@ -27,6 +27,10 @@ A partir de alpha 4, selecciona una pieza en **Camas de impresión** y abre **As
 
 **Exportar cama → Archivo 3MF** guarda cada sólido cerrado como un objeto separado en un mismo archivo. Conserva las posiciones en la cama, los nombres, las etiquetas de material y los colores de vista previa. **Exportar** en **Ensamblaje** conserva las posiciones relativas de las piezas ensambladas. Elige **Piezas STL** para obtener archivos de geometría separados. Configura el proceso de impresión en tu laminador.
 
+En la compilación de desarrollo, **Impresoras** abre el administrador. Crea un perfil FDM o de resina, o duplica uno de fábrica. Configura el volumen, la forma de la cama, el origen, los márgenes y las zonas excluidas. Guarda el perfil y elige **Usar en el proyecto** para aplicarlo al proyecto abierto. **Usar como predeterminada** solo cambia la impresora de los proyectos nuevos. Los perfiles que asignes se guardan dentro del proyecto y también están disponibles por pieza desde **Asignación de impresión**.
+
+Selecciona una pieza con un aviso de cama y usa **Adaptar a la impresora** para probar giros de 90° a su escala actual. La herramienta puede colocar esa pieza en una cama vacía. El ensamblaje y las demás piezas conservan sus posiciones.
+
 En **Texto y SVG**, crea una pieza independiente o elige **Relieve**, **Grabado** o **Incrustación** y haz clic en una superficie. Aplica el diseño antes de cortar el modelo. Una incrustación se exporta como una pieza aparte junto al modelo modificado.
 
 TNTMesh crea copias de recuperación de los cambios sin guardar. Tras un cierre inesperado, elige una copia al iniciar o abre **Proyecto → Recuperar proyecto sin guardar**. El proyecto recuperado se abre como una copia sin guardar.

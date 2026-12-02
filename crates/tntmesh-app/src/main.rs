@@ -5,6 +5,7 @@ mod app;
 mod calibration;
 mod decoration;
 mod print_workspace;
+mod printer_manager;
 mod recovery;
 mod render;
 mod tools;

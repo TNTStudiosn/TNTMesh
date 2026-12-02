@@ -14,48 +14,16 @@ use crate::decoration::{Placement, Stencil, SurfaceMode};
 use crate::print_layout::{
     PrintAssignment, PrintGrouping, PrintPlacement, default_gap, valid_material, validate_gap,
 };
-use crate::{Bounds, Connector, Error, Mesh, Plane, Result, Transform, connect, split};
+use crate::{Bounds, Connector, Error, Mesh, Plane, Printer, Result, Transform, connect, split};
 
 const LEGACY_MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
 const CONNECTORS_MAGIC: &[u8; 8] = b"TNTM\x02\0\0\0";
 const PRINT_LAYOUT_MAGIC: &[u8; 8] = b"TNTM\x03\0\0\0";
-const MAGIC: &[u8; 8] = b"TNTM\x04\0\0\0";
+const ASSIGNMENTS_MAGIC: &[u8; 8] = b"TNTM\x04\0\0\0";
+const MAGIC: &[u8; 8] = b"TNTM\x05\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum Printer {
-    #[default]
-    Mars5Ultra,
-    BambuA1Mini,
-}
-
-impl Printer {
-    pub const ALL: [Self; 2] = [Self::Mars5Ultra, Self::BambuA1Mini];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mars5Ultra => "Elegoo Mars 5 Ultra",
-            Self::BambuA1Mini => "Bambu Lab A1 mini",
-        }
-    }
-
-    pub fn size(self) -> DVec3 {
-        match self {
-            Self::Mars5Ultra => DVec3::new(153.36, 77.76, 165.0),
-            Self::BambuA1Mini => DVec3::splat(180.0),
-        }
-    }
-
-    pub fn contains(self, bounds: Bounds) -> bool {
-        let half = self.size() * 0.5;
-        let min = DVec3::new(-half.x, -half.y, 0.0);
-        let max = DVec3::new(half.x, half.y, self.size().z);
-        let tolerance = DVec3::splat(1e-7);
-        bounds.min.cmpge(min - tolerance).all() && bounds.max.cmple(max + tolerance).all()
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Object {
@@ -350,6 +318,7 @@ impl Project {
     }
 
     fn validate(&self) -> Result<()> {
+        self.printer.validate()?;
         validate_gap(self.print_gap)?;
         if !valid_material(&self.material) {
             return Err(Error::Invalid(
@@ -432,6 +401,17 @@ impl Project {
         }
         Ok(())
     }
+
+    fn uses_new_printers(&self) -> bool {
+        self.printer.introduced_in_schema_five()
+            || self.objects.iter().any(|object| {
+                object
+                    .print_assignment
+                    .printer
+                    .as_ref()
+                    .is_some_and(Printer::introduced_in_schema_five)
+            })
+    }
 }
 
 pub fn load(path: &Path) -> Result<Project> {
@@ -442,7 +422,15 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut input = BufReader::new(file);
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
-    if ![MAGIC, PRINT_LAYOUT_MAGIC, CONNECTORS_MAGIC, LEGACY_MAGIC].contains(&&header) {
+    if ![
+        MAGIC,
+        ASSIGNMENTS_MAGIC,
+        PRINT_LAYOUT_MAGIC,
+        CONNECTORS_MAGIC,
+        LEGACY_MAGIC,
+    ]
+    .contains(&&header)
+    {
         return Err(Error::Invalid(
             "The project file format or version is unsupported",
         ));
@@ -471,7 +459,7 @@ pub fn load(path: &Path) -> Result<Project> {
             "This project contains print placements from a newer schema",
         ));
     }
-    if &header != MAGIC
+    if [LEGACY_MAGIC, CONNECTORS_MAGIC, PRINT_LAYOUT_MAGIC].contains(&&header)
         && (!project.print_grouping.is_default()
             || project
                 .objects
@@ -480,6 +468,11 @@ pub fn load(path: &Path) -> Result<Project> {
     {
         return Err(Error::Invalid(
             "This project contains print assignments from a newer schema",
+        ));
+    }
+    if &header != MAGIC && project.uses_new_printers() {
+        return Err(Error::Invalid(
+            "This project contains printer profiles from a newer schema",
         ));
     }
     project.validate()?;
@@ -495,7 +488,11 @@ pub fn save(path: &Path, project: &Project) -> Result<()> {
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
     {
         let mut writer = BufWriter::new(output.as_file_mut());
-        writer.write_all(MAGIC)?;
+        writer.write_all(if project.uses_new_printers() {
+            MAGIC
+        } else {
+            ASSIGNMENTS_MAGIC
+        })?;
         let mut encoder = ZlibEncoder::new(writer, Compression::fast());
         serde_json::to_writer(&mut encoder, project)?;
         if encoder.total_in() > MAX_PROJECT_BYTES {
@@ -554,7 +551,7 @@ mod tests {
                 < crate::validate_solid(&before)?
         );
         save(&path, &project)?;
-        assert_eq!(&fs::read(&path)?[..8], MAGIC);
+        assert_eq!(&fs::read(&path)?[..8], ASSIGNMENTS_MAGIC);
         let project = load(&path)?;
         let specs = project.joints[0].connectors().collect::<Vec<_>>();
         assert_eq!(specs.len(), 2);

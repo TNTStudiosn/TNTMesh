@@ -1,8 +1,7 @@
 use eframe::egui::{self, Color32, Key, RichText};
 use glam::DVec3;
 use tntmesh_core::{
-    Connector, Plane, Printer, Transform, calibration::Key as CalibrationKey, stl, three_mf,
-    validate_solid,
+    Connector, Plane, Transform, calibration::Key as CalibrationKey, stl, three_mf, validate_solid,
 };
 
 use crate::{
@@ -76,17 +75,18 @@ impl App {
         ui.label(
             RichText::new(self.t("Project default printer", "Impresora predeterminada")).strong(),
         );
-        let mut printer = self.project.printer;
+        let mut printer = self.project.printer.clone();
         egui::ComboBox::from_id_salt("printer")
             .selected_text(printer.name())
             .show_ui(ui, |ui| {
-                for option in Printer::ALL {
-                    ui.selectable_value(&mut printer, option, option.name());
+                for option in self.printers.choices() {
+                    let name = option.name().to_owned();
+                    ui.selectable_value(&mut printer, option, name);
                 }
             });
         if printer != self.project.printer {
             let mut project = self.project.clone();
-            project.printer = printer;
+            project.printer = printer.clone();
             self.replace(project, self.selected);
             if self.printing {
                 self.fit();
@@ -94,7 +94,7 @@ impl App {
         }
         if !self.printing {
             let displayed = self.display_printer();
-            if displayed != printer {
+            if displayed != &printer {
                 ui.label(displayed.name());
             }
             let volume = displayed.size();
@@ -292,6 +292,17 @@ impl App {
                 && ui
                     .small_button(lang.t("Use measured clearance", "Usar holgura medida"))
                     .clicked()
+            {
+                spec.radial_clearance = clearance;
+            }
+        } else if let [Some(a), Some(b)] = [piece_a, piece_b]
+            && self.project.part_printer(a) == self.project.part_printer(b)
+            && let Some(clearance) = self.project.part_printer(a).connector_clearance()
+        {
+            if ui
+                .small_button(lang.t("Use profile clearance", "Usar holgura del perfil"))
+                .on_hover_text(format!("{clearance:.3} mm"))
+                .clicked()
             {
                 spec.radial_clearance = clearance;
             }
@@ -534,7 +545,10 @@ impl App {
                 (
                     object.clone(),
                     if self.printing {
-                        object.print_transform()
+                        let mut transform = object.print_transform();
+                        transform.position +=
+                            self.project.bed_printer(self.plate).bed().origin_shift();
+                        transform
                     } else {
                         object.transform
                     },
@@ -617,17 +631,22 @@ pub(crate) fn vector_inputs(
     values: &mut DVec3,
     speed: f64,
     range: std::ops::RangeInclusive<f64>,
-) {
+) -> bool {
     ui.horizontal_wrapped(|ui| {
+        let mut changed = false;
         for (index, axis) in ["X", "Y", "Z"].iter().enumerate() {
-            ui.add(
-                egui::DragValue::new(&mut values[index])
-                    .speed(speed)
-                    .range(range.clone())
-                    .prefix(format!("{axis} ")),
-            );
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut values[index])
+                        .speed(speed)
+                        .range(range.clone())
+                        .prefix(format!("{axis} ")),
+                )
+                .changed();
         }
-    });
+        changed
+    })
+    .inner
 }
 
 pub(crate) fn measure(

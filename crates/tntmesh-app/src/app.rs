@@ -7,11 +7,13 @@ use glam::DVec3;
 use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
 use tntmesh_core::mesh_health::{EdgeProblem, Topology};
 use tntmesh_core::print_layout::{PrintAssignment, PrintStatus};
+use tntmesh_core::printer::PrinterLibrary;
 use tntmesh_core::{Bounds, Connector, Object, Plane, Printer, Project, Transform, stl};
 
 use crate::{
     calibration::Lab,
     decoration::Design,
+    printer_manager::PrinterEditor,
     recovery::{Entry, Recovery},
     render::{self, Camera},
     work::{Cancellation, Job, Outcome, Worker},
@@ -77,6 +79,9 @@ pub struct App {
     pub plate: usize,
     pub print_status: Vec<PrintStatus>,
     pub print_assignment_draft: Option<(PrintAssignment, PrintAssignment)>,
+    pub printers: PrinterLibrary,
+    pub printer_editor: Option<PrinterEditor>,
+    pub printers_changed: bool,
     alternate_camera: Camera,
     pub volume_visible: bool,
     pub light: bool,
@@ -118,6 +123,13 @@ impl App {
         recovery_path: Option<PathBuf>,
     ) -> Self {
         let get = |key| context.storage.and_then(|storage| storage.get_string(key));
+        let printers: PrinterLibrary = context
+            .storage
+            .and_then(|storage| eframe::get_value(storage, "printers-v1"))
+            .filter(|library: &PrinterLibrary| library.validate().is_ok())
+            .unwrap_or_default();
+        let mut project = Project::default();
+        project.printer = printers.preferred();
         let mut app = Self {
             lang: if get("lang").as_deref() == Some("es-MX") {
                 Lang::Es
@@ -125,7 +137,7 @@ impl App {
                 Lang::En
             },
             light: get("light").as_deref() == Some("true"),
-            project: Project::default(),
+            project,
             selected: None,
             selected_bounds: None,
             path: None,
@@ -135,6 +147,9 @@ impl App {
             plate: 0,
             print_status: Vec::new(),
             print_assignment_draft: None,
+            printers,
+            printer_editor: None,
+            printers_changed: false,
             alternate_camera: Camera::default(),
             volume_visible: true,
             explode: 0.0,
@@ -264,6 +279,10 @@ impl App {
                     }
                     Job::Clean => self.t("Clean copy created", "Copia limpia creada"),
                     Job::Arrange => self.t("Print beds arranged", "Camas de impresión organizadas"),
+                    Job::FitPrinter => self.t(
+                        "Print orientation updated",
+                        "Orientación de impresión actualizada",
+                    ),
                     _ => "",
                 };
                 if matches!(job, Job::Cut) {
@@ -465,13 +484,13 @@ impl App {
         self.fit();
     }
 
-    pub fn display_printer(&self) -> Printer {
+    pub fn display_printer(&self) -> &Printer {
         if self.printing {
             self.project.bed_printer(self.plate)
         } else {
             self.selected
                 .and_then(|id| self.project.object(id))
-                .map_or(self.project.printer, |object| {
+                .map_or(&self.project.printer, |object| {
                     self.project.part_printer(object)
                 })
         }
@@ -528,7 +547,7 @@ impl App {
         self.design.anchor = None;
         self.fit_key = None;
         if tool == Tool::Calibration {
-            self.lab.printer = self.project.printer;
+            self.lab.printer = self.project.printer.clone();
             if !self.project.material.is_empty() {
                 self.lab.material.clone_from(&self.project.material);
             }
@@ -649,7 +668,9 @@ impl App {
     fn execute_next(&mut self, ctx: &egui::Context, next: Next) {
         match next {
             Next::New => {
-                self.reset_document(Project::default(), None);
+                let mut project = Project::default();
+                project.printer = self.printers.preferred();
+                self.reset_document(project, None);
                 self.notice.0.clear();
             }
             Next::Open => {
@@ -703,6 +724,9 @@ impl App {
         if self.pending.is_some() || self.recoverable.is_some() {
             return;
         }
+        if self.printer_editor.is_some() {
+            return;
+        }
         let files = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -744,6 +768,19 @@ impl App {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
+        if self.printer_editor.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(self.t("Back to project", "Volver al proyecto"))
+                    .clicked()
+                {
+                    self.printer_editor = None;
+                }
+                ui.separator();
+                ui.heading(self.t("Printer manager", "Administrador de impresoras"));
+            });
+            return;
+        }
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             let (mark, _) = ui.allocate_exact_size(Vec2::splat(26.), egui::Sense::hover());
@@ -812,6 +849,9 @@ impl App {
                 self.redo();
             }
             ui.separator();
+            if ui.button(self.t("Printers", "Impresoras")).clicked() {
+                self.open_printer_manager();
+            }
             let before = (self.lang, self.light);
             ui.menu_button(self.t("Settings", "Ajustes"), |ui| {
                 ui.selectable_value(&mut self.lang, Lang::En, "English");
@@ -997,7 +1037,7 @@ impl App {
             &painter,
             rect,
             &self.camera,
-            self.display_printer().size(),
+            self.display_printer().bed(),
             self.volume_visible,
             self.light,
         );
@@ -1256,6 +1296,10 @@ impl App {
                         Job::Arrange => {
                             self.t("Arranging print beds…", "Organizando camas de impresión…")
                         }
+                        Job::FitPrinter => self.t(
+                            "Finding a print orientation…",
+                            "Buscando una orientación de impresión…",
+                        ),
                         Job::Calibration => self.t(
                             "Building calibration samples…",
                             "Generando muestras de calibración…",
@@ -1447,6 +1491,7 @@ impl eframe::App for App {
         storage.set_string("lang", self.t("en", "es-MX").to_owned());
         storage.set_string("light", self.light.to_string());
         eframe::set_value(storage, "calibrations-v1", &self.measurements);
+        eframe::set_value(storage, "printers-v1", &self.printers);
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -1462,6 +1507,23 @@ impl eframe::App for App {
         egui::TopBottomPanel::bottom("status")
             .frame(Frame::side_top_panel(&ctx.style()).inner_margin(10.))
             .show(ctx, |ui| self.status(ui));
+        if self.printer_editor.is_some() {
+            egui::CentralPanel::default()
+                .frame(Frame::central_panel(&ctx.style()).inner_margin(18.0))
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(enabled, |ui| self.printer_manager(ui));
+                });
+            if self.printers_changed
+                && let Some(storage) = frame.storage_mut()
+            {
+                eframe::set_value(storage, "printers-v1", &self.printers);
+                storage.flush();
+                self.printers_changed = false;
+            }
+            self.unsaved_dialog(ctx);
+            self.update_recovery(ctx);
+            return;
+        }
         if self.tool == Tool::Calibration {
             egui::CentralPanel::default()
                 .frame(Frame::central_panel(&ctx.style()).inner_margin(24.0))

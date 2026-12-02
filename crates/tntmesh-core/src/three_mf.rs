@@ -81,7 +81,7 @@ pub fn write(
         return Err(Error::Invalid("There are no visible parts to export"));
     }
     let shift = match scope {
-        Scope::Bed(bed) => (project.bed_printer(bed).size() * 0.5).with_z(0.0),
+        Scope::Bed(bed) => project.bed_printer(bed).bed().front_left_shift(),
         Scope::Assembly { .. } => {
             let bounds = parts
                 .iter()

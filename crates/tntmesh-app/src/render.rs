@@ -6,6 +6,7 @@ use eframe::{
     egui_wgpu,
 };
 use glam::{DMat4, DVec3, DVec4};
+use tntmesh_core::printer::{BedShape, BuildVolume};
 use tntmesh_core::{Bounds, Mesh, Object, Plane, Transform};
 use wgpu::util::DeviceExt as _;
 
@@ -175,11 +176,12 @@ pub fn draw_bed(
     painter: &egui::Painter,
     rect: Rect,
     camera: &Camera,
-    size: DVec3,
-    volume: bool,
+    volume: BuildVolume<'_>,
+    show_cage: bool,
     light: bool,
 ) {
     let matrix = camera.matrix(rect);
+    let size = volume.size;
     let half = size * 0.5;
     let (minor, major, fill) = if light {
         (
@@ -194,15 +196,23 @@ pub fn draw_bed(
             Color32::from_rgb(37, 35, 39),
         )
     };
-    let corners = [
-        (-half.x, -half.y),
-        (half.x, -half.y),
-        (half.x, half.y),
-        (-half.x, half.y),
-    ];
-    let polygon: Vec<_> = corners
-        .iter()
-        .map(|&(x, y)| project(matrix, rect, DVec3::new(x, y, 0.0)))
+    let outline = |half: DVec3, z: f64| match volume.shape {
+        BedShape::Rectangle => vec![
+            DVec3::new(-half.x, -half.y, z),
+            DVec3::new(half.x, -half.y, z),
+            DVec3::new(half.x, half.y, z),
+            DVec3::new(-half.x, half.y, z),
+        ],
+        BedShape::Circle => (0..48)
+            .map(|index| {
+                let angle = f64::from(index) * std::f64::consts::TAU / 48.0;
+                DVec3::new(half.x * angle.cos(), half.y * angle.sin(), z)
+            })
+            .collect(),
+    };
+    let polygon: Vec<_> = outline(half, 0.0)
+        .into_iter()
+        .map(|point| project(matrix, rect, point))
         .collect();
     painter.add(egui::Shape::convex_polygon(
         polygon,
@@ -216,24 +226,70 @@ pub fn draw_bed(
         let x = size.x * (f64::from(i) / 20.0 - 0.5);
         let y = size.y * (f64::from(i) / 20.0 - 0.5);
         let stroke = Stroke::new(1.0_f32, if i == 10 { major } else { minor });
+        let y_extent = match volume.shape {
+            BedShape::Rectangle => half.y,
+            BedShape::Circle => (half.y * half.y - x * x).max(0.0).sqrt(),
+        };
+        let x_extent = match volume.shape {
+            BedShape::Rectangle => half.x,
+            BedShape::Circle => (half.x * half.x - y * y).max(0.0).sqrt(),
+        };
         line(
-            DVec3::new(x, -half.y, 0.0),
-            DVec3::new(x, half.y, 0.0),
+            DVec3::new(x, -y_extent, 0.0),
+            DVec3::new(x, y_extent, 0.0),
             stroke,
         );
         line(
-            DVec3::new(-half.x, y, 0.0),
-            DVec3::new(half.x, y, 0.0),
+            DVec3::new(-x_extent, y, 0.0),
+            DVec3::new(x_extent, y, 0.0),
             stroke,
         );
     }
-    if volume {
-        for i in 0..4 {
-            let (x, y) = corners[i];
-            let (nx, ny) = corners[(i + 1) % 4];
-            let top = DVec3::new(x, y, size.z);
-            line(top, DVec3::new(nx, ny, size.z), Stroke::new(1.0_f32, major));
-            line(top, DVec3::new(x, y, 0.0), Stroke::new(1.0_f32, minor));
+    let usable_color = Color32::from_rgb(56, 164, 174);
+    if volume.margin > 0.0 {
+        let margin = outline(half - DVec3::splat(volume.margin), 0.0)
+            .into_iter()
+            .map(|point| project(matrix, rect, point))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            margin,
+            Stroke::new(1.3_f32, usable_color),
+        ));
+    }
+    for region in volume.excluded_regions() {
+        let [a, b] = [region.min, region.max.with_z(0.0)];
+        let zone = [a, DVec3::new(b.x, a.y, 0.0), b, DVec3::new(a.x, b.y, 0.0)]
+            .into_iter()
+            .map(|point| project(matrix, rect, point))
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            zone,
+            Color32::from_rgba_unmultiplied(213, 91, 56, 100),
+            Stroke::new(1.4_f32, Color32::from_rgb(229, 116, 75)),
+        ));
+    }
+    if show_cage {
+        let top = outline(half, size.z);
+        let edges = top
+            .iter()
+            .map(|&point| project(matrix, rect, point))
+            .collect();
+        painter.add(egui::Shape::closed_line(edges, Stroke::new(1.0_f32, major)));
+        for &point in top.iter().step_by(top.len() / 4) {
+            line(point, point.with_z(0.0), Stroke::new(1.0_f32, minor));
+        }
+        if volume.top_margin > 0.0 {
+            let roof = outline(
+                half - DVec3::splat(volume.margin),
+                size.z - volume.top_margin,
+            )
+            .into_iter()
+            .map(|point| project(matrix, rect, point))
+            .collect();
+            painter.add(egui::Shape::closed_line(
+                roof,
+                Stroke::new(1.2_f32, usable_color),
+            ));
         }
     }
 }

@@ -2,6 +2,7 @@ use eframe::egui::{self, RichText};
 use tntmesh_core::{
     Printer, Transform,
     print_layout::{MAX_PLATES, SIZE_BAND_MM},
+    printer::Origin,
 };
 
 use crate::{
@@ -192,6 +193,25 @@ impl App {
                 ui.visuals().warn_fg_color,
                 lang.t("Outside print volume", "Fuera del volumen"),
             );
+            let fit = self.project.part_printer(object).bed().fit(status.bounds);
+            let axes = ["X", "Y", "Z"]
+                .into_iter()
+                .zip(fit.axes)
+                .filter_map(|(axis, outside)| outside.then_some(axis))
+                .collect::<Vec<_>>();
+            if !axes.is_empty() {
+                ui.weak(format!(
+                    "{} · {}",
+                    lang.t("Affected axes", "Ejes afectados"),
+                    axes.join(", ")
+                ));
+            }
+            if fit.circular_edge {
+                ui.weak(lang.t("Exceeds the circular boundary", "Excede el límite circular"));
+            }
+            if fit.excluded {
+                ui.weak(lang.t("Overlaps an excluded region", "Invade una zona excluida"));
+            }
         }
         if status.clearance {
             ui.colored_label(
@@ -202,6 +222,21 @@ impl App {
                 ),
             );
         }
+        if !status.ready_to_export()
+            && ui
+                .button(lang.t("Fit to printer", "Adaptar a la impresora"))
+                .on_hover_text(lang.t(
+                    "Tries right-angle rotations and can move this part to an empty bed.",
+                    "Prueba giros de 90° y puede mover esta pieza a una cama vacía.",
+                ))
+                .clicked()
+        {
+            let mut project = self.project.clone();
+            self.start(ui.ctx(), Job::FitPrinter, move |cancel| {
+                project.fit_print_part(id, || cancel.checkpoint())?;
+                Ok(Outcome::Edited(project, Some(id), true))
+            });
+        }
         ui.collapsing(
             lang.t("Print assignment", "Asignación de impresión"),
             |ui| {
@@ -211,8 +246,22 @@ impl App {
         let object = self.project.object(id).expect("selection exists");
         let original = object.print_placement();
         let mut placement = original;
-        ui.label(lang.t("Position (mm)", "Posición (mm)"));
-        vector_inputs(ui, &mut placement.position, 0.2, -1_000_000.0..=1_000_000.0);
+        let bed = self.display_printer().bed();
+        let shift = bed.origin_shift();
+        let mut position = placement.position + shift;
+        ui.label(match bed.origin {
+            Origin::Center => lang.t(
+                "Position from bed center (mm)",
+                "Posición desde el centro (mm)",
+            ),
+            Origin::FrontLeft => lang.t(
+                "Position from front left (mm)",
+                "Posición desde la esquina frontal (mm)",
+            ),
+        });
+        if vector_inputs(ui, &mut position, 0.2, -1_000_000.0..=1_000_000.0) {
+            placement.position = position - shift;
+        }
         ui.label(lang.t("Rotation (°)", "Rotación (°)"));
         vector_inputs(ui, &mut placement.rotation_deg, 0.5, -360_000.0..=360_000.0);
         let mut transform = Transform {
@@ -284,11 +333,12 @@ impl App {
         let use_default = lang.t("Use project default", "Usar la del proyecto");
         ui.label(lang.t("Printer", "Impresora"));
         egui::ComboBox::from_id_salt(("part-printer", id))
-            .selected_text(draft.printer.map_or(use_default, Printer::name))
+            .selected_text(draft.printer.as_ref().map_or(use_default, Printer::name))
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut draft.printer, None, use_default);
-                for option in Printer::ALL {
-                    ui.selectable_value(&mut draft.printer, Some(option), option.name());
+                for option in self.printers.choices() {
+                    let name = option.name().to_owned();
+                    ui.selectable_value(&mut draft.printer, Some(option), name);
                 }
             });
         let label = ui.label(lang.t("Material", "Material"));
@@ -306,6 +356,20 @@ impl App {
         .labelled_by(label.id);
         if material.is_empty() {
             draft.material = None;
+        }
+        let printer = draft.printer.as_ref().unwrap_or(&self.project.printer);
+        if !printer.material_names().is_empty() {
+            ui.menu_button(
+                lang.t("Use profile material", "Usar material del perfil"),
+                |ui| {
+                    for material in printer.material_names() {
+                        if ui.button(material).clicked() {
+                            draft.material = Some(material.clone());
+                            ui.close();
+                        }
+                    }
+                },
+            );
         }
         let mut has_color = draft.color.is_some();
         if ui
@@ -342,14 +406,14 @@ impl App {
             self.report(error.to_string(), true);
             return;
         }
-        let old_printer = self.display_printer();
+        let old_printer = self.display_printer().clone();
         let mut project = self.project.clone();
         project
             .object_mut(id)
             .expect("selection exists")
             .print_assignment = updated;
         self.replace(project, Some(id));
-        if self.display_printer() != old_printer {
+        if self.display_printer() != &old_printer {
             self.fit();
         }
     }

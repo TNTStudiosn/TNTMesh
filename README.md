@@ -27,6 +27,10 @@ Starting with alpha 4, select a part in **Print layout** and use **Print assignm
 
 **Export bed → 3MF file** saves each closed solid as a separate object in one file. The file retains positions on the bed, names, material labels and preview colors. **Export** in the Assembly workspace preserves the relative positions of the assembled parts. Choose **STL pieces** for separate geometry files. Select the print process settings in your slicer.
 
+In the development build, **Printers** opens the printer manager. Create an FDM or resin profile or duplicate a factory profile. Set its build volume, bed shape, origin, margins and any excluded regions. Save the profile, then choose **Use in project** to apply it to the open project or **Make default** to use it in new projects. Profiles assigned to a project are saved with it. The **Print assignment** panel also lists these profiles for individual parts.
+
+Select a part with a bed warning and use **Fit to printer** to try right-angle orientations at its current size. The tool can place the selected part on an empty bed. The assembly and other parts keep their positions.
+
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.
