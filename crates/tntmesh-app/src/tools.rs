@@ -61,7 +61,11 @@ impl App {
             ui.add_space(7.);
             match self.tool {
                 Tool::Select | Tool::Decoration | Tool::Shapes => {}
-                Tool::Transform => self.transform_controls(ui, id),
+                Tool::Transform => {
+                    self.transform_controls(ui, id);
+                    ui.separator();
+                    self.pattern_controls(ui, id);
+                }
                 Tool::Cut => self.cut_controls(ui, id),
                 Tool::Connect => self.connector_controls(ui, id),
                 Tool::Inspect => self.inspect_controls(ui, id),

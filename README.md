@@ -41,6 +41,8 @@ Starting with alpha 6, use **Shapes** to start a project with a box, sphere, cyl
 
 Open **Boolean** and choose two visible, closed solids. **Divide target** splits the target into the volume inside the tool and the volume outside it. **Extract shared region** also keeps any volume outside the target from the tool. Use **Preview operation** to inspect the result, then select a result name to isolate it. After **Apply operation**, the resulting pieces are visible and the project retains both original meshes.
 
+In the development build, select a model in **Transform** and use **Duplicate** to place a copy beside it. Open **Pattern** to place more copies. Linear patterns use a step along X, Y and Z. Circular patterns use a pivot, an axis and a sweep. With a 360° sweep, the original occupies one position in the circle. Each copy can be moved independently.
+
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.
 
 This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Starting with alpha 3, a cut can have multiple cylindrical or hexagonal connectors. Physical fit depends on the printer, material and process settings.

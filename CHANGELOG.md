@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added object duplication and linear and circular patterns. Copies keep their original material assignment and get independent transforms and print placements.
+
 ## 0.1.0-alpha.6
 
 - Added a labeled XYZ calibration coupon with a configurable nominal size and separate axis measurements by printer and material.

@@ -18,6 +18,7 @@ use crate::{
     calibration::Lab,
     decoration::Design,
     material_manager::MaterialEditor,
+    pattern::{PatternDraft, pattern_message},
     printer_manager::PrinterEditor,
     recovery::{Entry, Recovery},
     render::{self, Camera},
@@ -83,6 +84,7 @@ pub struct App {
     pub tool: Tool,
     pub primitive: Primitive,
     pub boolean: BooleanDraft,
+    pub pattern: PatternDraft,
     pub camera: Camera,
     pub printing: bool,
     pub plate: usize,
@@ -162,6 +164,7 @@ impl App {
             tool: Tool::Select,
             primitive: Primitive::TEMPLATES[0],
             boolean: BooleanDraft::default(),
+            pattern: PatternDraft::default(),
             camera: Camera::default(),
             printing: false,
             plate: 0,
@@ -321,6 +324,7 @@ impl App {
                     }
                     Job::Clean => self.t("Clean copy created", "Copia limpia creada"),
                     Job::Primitive => self.t("Shape added", "Forma añadida"),
+                    Job::Pattern => self.t("Copies created", "Copias creadas"),
                     Job::Arrange => self.t("Print beds arranged", "Camas de impresión organizadas"),
                     Job::FitPrinter => self.t(
                         "Print orientation updated",
@@ -424,6 +428,12 @@ impl App {
                     .unwrap_or_else(|| error.to_string());
                 self.report(message, true);
             }
+            Err(error) if matches!(job, Job::Pattern) => {
+                let message = pattern_message(self.lang, &error)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| error.to_string());
+                self.report(message, true);
+            }
             Err(error) => {
                 self.after_save = None;
                 self.report(
@@ -507,6 +517,7 @@ impl App {
         self.print_status.clear();
         self.print_assignment_draft = None;
         self.boolean = BooleanDraft::default();
+        self.pattern = PatternDraft::default();
         self.set_tool(Tool::Select);
     }
 
@@ -1424,6 +1435,7 @@ impl App {
                         Job::Boolean => {
                             self.t("Calculating solid regions…", "Calculando regiones sólidas…")
                         }
+                        Job::Pattern => self.t("Placing copies…", "Colocando copias…"),
                     }
                 };
                 ui.label(label);

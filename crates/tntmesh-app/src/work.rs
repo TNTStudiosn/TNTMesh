@@ -29,6 +29,7 @@ pub enum Job {
     Decoration,
     Primitive,
     Boolean,
+    Pattern,
     Validate,
     Diagnose,
     Clean,
@@ -103,6 +104,7 @@ impl Worker {
                 | Job::Decoration
                 | Job::Primitive
                 | Job::Boolean
+                | Job::Pattern
                 | Job::Validate
                 | Job::Diagnose
                 | Job::Clean

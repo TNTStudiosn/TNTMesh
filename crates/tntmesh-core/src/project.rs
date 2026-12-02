@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::boolean::{self, Edit as BooleanEdit, Operation, Region};
 use crate::decoration::{Placement, Stencil, SurfaceMode};
+use crate::pattern::{Edit as PatternEdit, Pattern};
 use crate::print_layout::{
     PrintAssignment, PrintGrouping, PrintPlacement, default_gap, valid_material, validate_gap,
 };
@@ -24,6 +25,7 @@ const ASSIGNMENTS_MAGIC: &[u8; 8] = b"TNTM\x04\0\0\0";
 const PRINTERS_MAGIC: &[u8; 8] = b"TNTM\x05\0\0\0";
 const MATERIALS_MAGIC: &[u8; 8] = b"TNTM\x06\0\0\0";
 const BOOLEANS_MAGIC: &[u8; 8] = b"TNTM\x07\0\0\0";
+const PATTERNS_MAGIC: &[u8; 8] = b"TNTM\x08\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
@@ -89,6 +91,8 @@ pub struct Project {
     decorations: Vec<Decoration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     boolean_edits: Vec<BooleanEdit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pattern_edits: Vec<PatternEdit>,
     next_id: u64,
 }
 
@@ -104,6 +108,7 @@ impl Default for Project {
             joints: Vec::new(),
             decorations: Vec::new(),
             boolean_edits: Vec::new(),
+            pattern_edits: Vec::new(),
             next_id: 0,
         }
     }
@@ -126,6 +131,67 @@ impl Project {
 
     pub fn boolean_edits(&self) -> &[BooleanEdit] {
         &self.boolean_edits
+    }
+
+    pub fn pattern_edits(&self) -> &[PatternEdit] {
+        &self.pattern_edits
+    }
+
+    pub fn apply_pattern(
+        &mut self,
+        source: u64,
+        pattern: Pattern,
+        label: &str,
+        checkpoint: impl Fn() -> Result<()>,
+    ) -> Result<Vec<u64>> {
+        checkpoint()?;
+        let source = self
+            .object(source)
+            .filter(|object| object.visible)
+            .ok_or(Error::Invalid("Choose a visible model to repeat"))?;
+        let transforms = pattern.placements(source)?;
+        let mut staged = self.clone();
+        let mut ids = Vec::with_capacity(transforms.len());
+        let prior_copies: usize = self
+            .pattern_edits
+            .iter()
+            .filter(|edit| edit.source == source.id)
+            .map(|edit| edit.copies.len())
+            .sum();
+        for (index, transform) in transforms.into_iter().enumerate() {
+            checkpoint()?;
+            let suffix = format!(" · {label} {}", prior_copies + index + 1);
+            let max_name = 1024_usize.saturating_sub(suffix.len());
+            let end = source
+                .name
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([source.name.len()])
+                .take_while(|&i| i <= max_name)
+                .last()
+                .unwrap_or(0);
+            let name = format!("{}{}", &source.name[..end], suffix);
+            let id = staged.insert(name, source.mesh.clone())?;
+            let copy = staged.object_mut(id).expect("inserted copy");
+            copy.transform = transform;
+            copy.print_assignment = source.print_assignment.clone();
+            let print = PrintPlacement {
+                plate: source.print_placement().plate,
+                position: transform.position - DVec3::Z * copy.bounds().min.z,
+                rotation_deg: transform.rotation_deg,
+            };
+            print.validate(transform.scale)?;
+            copy.print = Some(print);
+            ids.push(id);
+        }
+        staged.pattern_edits.push(PatternEdit {
+            source: source.id,
+            pattern,
+            copies: ids.clone(),
+        });
+        checkpoint()?;
+        *self = staged;
+        Ok(ids)
     }
 
     pub fn apply_boolean(
@@ -203,7 +269,8 @@ impl Project {
         Ok(added)
     }
 
-    fn insert(&mut self, name: String, mesh: Mesh) -> Result<u64> {
+    fn insert(&mut self, name: String, mesh: impl Into<Arc<Mesh>>) -> Result<u64> {
+        let mesh = mesh.into();
         if self.objects.len() >= MAX_OBJECTS
             || name.is_empty()
             || name.len() > 1024
@@ -227,7 +294,7 @@ impl Project {
         self.objects.push(Object {
             id,
             name,
-            mesh: Arc::new(mesh),
+            mesh,
             transform: Transform::default(),
             visible: true,
             print: None,
@@ -407,6 +474,7 @@ impl Project {
             || self.joints.len() > self.objects.len() / 2
             || self.decorations.len() > self.objects.len()
             || self.boolean_edits.len() > self.objects.len()
+            || self.pattern_edits.len() > self.objects.len()
         {
             return Err(Error::Invalid("The project has too many objects or joints"));
         }
@@ -494,6 +562,20 @@ impl Project {
                 ));
             }
         }
+        for edit in &self.pattern_edits {
+            edit.pattern.validate()?;
+            if !ids.contains(&edit.source)
+                || edit.copies.len() != usize::from(edit.pattern.copies())
+                || edit
+                    .copies
+                    .iter()
+                    .any(|&id| id <= edit.source || !ids.contains(&id) || !pieces.insert(id))
+            {
+                return Err(Error::Invalid(
+                    "The project contains an invalid pattern relationship",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -515,6 +597,26 @@ impl Project {
                 .iter()
                 .any(|part| part.print_assignment.material_profile.is_some())
     }
+
+    fn share_saved_pattern_meshes(&mut self) {
+        for edit in &self.pattern_edits {
+            let Some(source) = self.objects.iter().find(|object| object.id == edit.source) else {
+                continue;
+            };
+            let source = source.mesh.clone();
+            for copy in self
+                .objects
+                .iter_mut()
+                .filter(|object| edit.copies.contains(&object.id))
+            {
+                if source.vertices() == copy.mesh.vertices()
+                    && source.triangles() == copy.mesh.triangles()
+                {
+                    copy.mesh = source.clone();
+                }
+            }
+        }
+    }
 }
 
 pub fn load(path: &Path) -> Result<Project> {
@@ -526,6 +628,7 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
     if ![
+        PATTERNS_MAGIC,
         BOOLEANS_MAGIC,
         MATERIALS_MAGIC,
         PRINTERS_MAGIC,
@@ -541,7 +644,7 @@ pub fn load(path: &Path) -> Result<Project> {
         ));
     }
     let mut decoder = ZlibDecoder::new(input).take(MAX_PROJECT_BYTES + 1);
-    let project: Project = serde_json::from_reader(BufReader::new(&mut decoder))?;
+    let mut project: Project = serde_json::from_reader(BufReader::new(&mut decoder))?;
     if decoder.limit() == 0 {
         return Err(Error::Invalid(
             "The project exceeds the decompression limit",
@@ -575,24 +678,38 @@ pub fn load(path: &Path) -> Result<Project> {
             "This project contains print assignments from a newer schema",
         ));
     }
-    if ![PRINTERS_MAGIC, MATERIALS_MAGIC, BOOLEANS_MAGIC].contains(&&header)
+    if ![
+        PRINTERS_MAGIC,
+        MATERIALS_MAGIC,
+        BOOLEANS_MAGIC,
+        PATTERNS_MAGIC,
+    ]
+    .contains(&&header)
         && project.uses_new_printers()
     {
         return Err(Error::Invalid(
             "This project contains printer profiles from a newer schema",
         ));
     }
-    if ![MATERIALS_MAGIC, BOOLEANS_MAGIC].contains(&&header) && project.uses_material_profiles() {
+    if ![MATERIALS_MAGIC, BOOLEANS_MAGIC, PATTERNS_MAGIC].contains(&&header)
+        && project.uses_material_profiles()
+    {
         return Err(Error::Invalid(
             "This project contains material profiles from a newer schema",
         ));
     }
-    if &header != BOOLEANS_MAGIC && !project.boolean_edits.is_empty() {
+    if ![BOOLEANS_MAGIC, PATTERNS_MAGIC].contains(&&header) && !project.boolean_edits.is_empty() {
         return Err(Error::Invalid(
             "This project contains boolean edits from a newer schema",
         ));
     }
+    if &header != PATTERNS_MAGIC && !project.pattern_edits.is_empty() {
+        return Err(Error::Invalid(
+            "This project contains pattern edits from a newer schema",
+        ));
+    }
     project.validate()?;
+    project.share_saved_pattern_meshes();
     Ok(project)
 }
 
@@ -605,7 +722,9 @@ pub fn save(path: &Path, project: &Project) -> Result<()> {
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
     {
         let mut writer = BufWriter::new(output.as_file_mut());
-        writer.write_all(if !project.boolean_edits.is_empty() {
+        writer.write_all(if !project.pattern_edits.is_empty() {
+            PATTERNS_MAGIC
+        } else if !project.boolean_edits.is_empty() {
             BOOLEANS_MAGIC
         } else if project.uses_material_profiles() {
             MATERIALS_MAGIC

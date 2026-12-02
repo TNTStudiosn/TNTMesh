@@ -7,6 +7,7 @@ mod calibration;
 mod decoration;
 mod dimensional;
 mod material_manager;
+mod pattern;
 mod primitive;
 mod print_workspace;
 mod printer_manager;

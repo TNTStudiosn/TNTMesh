@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bytemuck::{Pod, Zeroable};
 use eframe::{
@@ -309,9 +312,14 @@ struct Draw {
 }
 
 struct GpuMesh {
-    source: Arc<Mesh>,
+    // Keep the allocation alive while its address identifies the cached geometry.
+    _source: Arc<Mesh>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    index_count: u32,
+}
+
+struct GpuInstance {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
 }
@@ -319,7 +327,8 @@ struct GpuMesh {
 struct Renderer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    meshes: HashMap<u64, GpuMesh>,
+    meshes: HashMap<usize, GpuMesh>,
+    instances: HashMap<u64, GpuInstance>,
 }
 
 pub fn init(state: &egui_wgpu::RenderState) {
@@ -385,6 +394,7 @@ pub fn init(state: &egui_wgpu::RenderState) {
         pipeline,
         layout,
         meshes: HashMap::new(),
+        instances: HashMap::new(),
     });
 }
 
@@ -445,34 +455,44 @@ impl egui_wgpu::CallbackTrait for RenderModels {
         let Some(renderer) = resources.get_mut::<Renderer>() else {
             return Vec::new();
         };
-        renderer
-            .meshes
-            .retain(|id, _| self.0.iter().any(|draw| draw.id == *id));
+        let meshes: HashSet<_> = self
+            .0
+            .iter()
+            .map(|draw| Arc::as_ptr(&draw.mesh) as usize)
+            .collect();
+        let instances: HashSet<_> = self.0.iter().map(|draw| draw.id).collect();
+        renderer.meshes.retain(|key, _| meshes.contains(key));
+        renderer.instances.retain(|id, _| instances.contains(id));
+        let make_buffer = |contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+        };
         for draw in &self.0 {
-            if renderer
-                .meshes
-                .get(&draw.id)
-                .is_none_or(|gpu| !Arc::ptr_eq(&gpu.source, &draw.mesh))
-            {
+            let key = Arc::as_ptr(&draw.mesh) as usize;
+            renderer.meshes.entry(key).or_insert_with(|| {
                 let positions: Vec<_> = draw
                     .mesh
                     .vertices()
                     .iter()
                     .map(|vertex| vertex.as_vec3().to_array())
                     .collect();
-                let make_buffer = |contents, usage| {
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: None,
-                        contents,
-                        usage,
-                    })
-                };
                 let vertices =
                     make_buffer(bytemuck::cast_slice(&positions), wgpu::BufferUsages::VERTEX);
                 let indices = make_buffer(
                     bytemuck::cast_slice(draw.mesh.triangles()),
                     wgpu::BufferUsages::INDEX,
                 );
+                GpuMesh {
+                    _source: Arc::clone(&draw.mesh),
+                    vertices,
+                    indices,
+                    index_count: draw.mesh.triangles().len() as u32 * 3,
+                }
+            });
+            let instance = renderer.instances.entry(draw.id).or_insert_with(|| {
                 let uniform = make_buffer(
                     bytemuck::bytes_of(&draw.uniform),
                     wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -485,22 +505,9 @@ impl egui_wgpu::CallbackTrait for RenderModels {
                         resource: uniform.as_entire_binding(),
                     }],
                 });
-                renderer.meshes.insert(
-                    draw.id,
-                    GpuMesh {
-                        source: Arc::clone(&draw.mesh),
-                        vertices,
-                        indices,
-                        uniform,
-                        bind,
-                    },
-                );
-            }
-            queue.write_buffer(
-                &renderer.meshes[&draw.id].uniform,
-                0,
-                bytemuck::bytes_of(&draw.uniform),
-            );
+                GpuInstance { uniform, bind }
+            });
+            queue.write_buffer(&instance.uniform, 0, bytemuck::bytes_of(&draw.uniform));
         }
         Vec::new()
     }
@@ -516,13 +523,16 @@ impl egui_wgpu::CallbackTrait for RenderModels {
         };
         pass.set_pipeline(&renderer.pipeline);
         for draw in &self.0 {
-            let Some(gpu) = renderer.meshes.get(&draw.id) else {
+            let Some(mesh) = renderer.meshes.get(&(Arc::as_ptr(&draw.mesh) as usize)) else {
                 continue;
             };
-            pass.set_bind_group(0, &gpu.bind, &[]);
-            pass.set_vertex_buffer(0, gpu.vertices.slice(..));
-            pass.set_index_buffer(gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..(gpu.source.triangles().len() as u32 * 3), 0, 0..1);
+            let Some(instance) = renderer.instances.get(&draw.id) else {
+                continue;
+            };
+            pass.set_bind_group(0, &instance.bind, &[]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
         }
     }
 }

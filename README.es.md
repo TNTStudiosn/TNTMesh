@@ -41,6 +41,8 @@ A partir de alpha 6, usa **Formas** para empezar con una caja, esfera, cilindro,
 
 Abre **Booleanos** y elige dos sólidos cerrados visibles. **Dividir objetivo** separa el volumen de la pieza objetivo que queda dentro de la herramienta del que queda fuera. **Extraer región común** conserva también el volumen de la herramienta que queda fuera del objetivo, si existe. Usa **Previsualizar operación** y selecciona el nombre de un resultado para aislarlo. Al aplicar la operación, las piezas resultantes quedan visibles y el proyecto conserva las dos mallas originales.
 
+En la versión de desarrollo, selecciona una pieza en **Transformar** y usa **Duplicar** para colocar una copia a su lado. Abre **Patrón** para crear más copias. El patrón lineal usa un paso en X, Y y Z. El circular usa un centro de giro, un eje y un ángulo. Con un giro de 360°, el original ocupa una posición del círculo. Cada copia se puede mover por separado.
+
 TNTMesh crea copias de recuperación de los cambios sin guardar. Tras un cierre inesperado, elige una copia al iniciar o abre **Proyecto → Recuperar proyecto sin guardar**. El proyecto recuperado se abre como una copia sin guardar.
 
 Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. A partir de alpha 3, puedes colocar varios conectores cilíndricos o hexagonales por corte. El ajuste físico depende de la impresora, el material y la configuración de impresión.
