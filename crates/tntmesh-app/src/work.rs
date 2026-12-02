@@ -10,7 +10,7 @@ use std::{
 
 use eframe::egui;
 use tntmesh_core::mesh_health::Topology;
-use tntmesh_core::{Error, Project, Result};
+use tntmesh_core::{Error, Project, Result, boolean::Region};
 
 use crate::recovery::Draft;
 
@@ -28,6 +28,7 @@ pub enum Job {
     Calibration,
     Decoration,
     Primitive,
+    Boolean,
     Validate,
     Diagnose,
     Clean,
@@ -37,6 +38,7 @@ pub enum Job {
 
 pub enum Outcome {
     Edited(Project, Option<u64>, bool),
+    BooleanPreview(Project, Vec<(u64, Region)>),
     Opened(Project, PathBuf),
     Recovered(Project, Arc<Draft>, Option<String>),
     Saved(PathBuf),
@@ -100,6 +102,7 @@ impl Worker {
                 | Job::Connector
                 | Job::Decoration
                 | Job::Primitive
+                | Job::Boolean
                 | Job::Validate
                 | Job::Diagnose
                 | Job::Clean

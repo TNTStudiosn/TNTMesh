@@ -14,6 +14,7 @@ use tntmesh_core::printer::PrinterLibrary;
 use tntmesh_core::{Bounds, Connector, Object, Plane, Printer, Project, Transform, stl};
 
 use crate::{
+    boolean::{BooleanDraft, BooleanPreview, boolean_message},
     calibration::Lab,
     decoration::Design,
     material_manager::MaterialEditor,
@@ -55,6 +56,7 @@ pub enum Tool {
     Calibration,
     Decoration,
     Shapes,
+    Boolean,
 }
 
 #[derive(Clone)]
@@ -80,6 +82,7 @@ pub struct App {
     pub path: Option<PathBuf>,
     pub tool: Tool,
     pub primitive: Primitive,
+    pub boolean: BooleanDraft,
     pub camera: Camera,
     pub printing: bool,
     pub plate: usize,
@@ -158,6 +161,7 @@ impl App {
             path: None,
             tool: Tool::Select,
             primitive: Primitive::TEMPLATES[0],
+            boolean: BooleanDraft::default(),
             camera: Camera::default(),
             printing: false,
             plate: 0,
@@ -288,6 +292,21 @@ impl App {
             return;
         }
         match result {
+            Ok(Outcome::BooleanPreview(project, pieces)) => {
+                self.boolean.preview = Some(BooleanPreview {
+                    project,
+                    pieces,
+                    isolated: None,
+                });
+                self.fit();
+                self.report(
+                    self.t(
+                        "Boolean preview ready",
+                        "Vista previa de la operación lista",
+                    ),
+                    false,
+                );
+            }
             Ok(Outcome::Edited(project, selected, fit)) => {
                 self.replace(project, selected);
                 if fit {
@@ -399,6 +418,12 @@ impl App {
                     true,
                 );
             }
+            Err(error) if matches!(job, Job::Boolean) => {
+                let message = boolean_message(self.lang, &error)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| error.to_string());
+                self.report(message, true);
+            }
             Err(error) => {
                 self.after_save = None;
                 self.report(
@@ -421,6 +446,7 @@ impl App {
     }
 
     pub fn replace(&mut self, project: Project, selected: Option<u64>) {
+        self.boolean.preview = None;
         if self.undo.len() == 24 {
             self.undo.remove(0);
         }
@@ -436,6 +462,7 @@ impl App {
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
+        self.boolean.preview = None;
         self.project = snapshot.project;
         self.revision = snapshot.revision;
         self.refresh_print_view(snapshot.selected);
@@ -448,6 +475,7 @@ impl App {
         if let Some(previous) = self.undo.pop() {
             self.redo.push(self.snapshot());
             self.restore(previous);
+            self.report(self.t("Change undone", "Cambio deshecho"), false);
         }
     }
 
@@ -455,6 +483,7 @@ impl App {
         if let Some(next) = self.redo.pop() {
             self.undo.push(self.snapshot());
             self.restore(next);
+            self.report(self.t("Change redone", "Cambio rehecho"), false);
         }
     }
 
@@ -477,6 +506,7 @@ impl App {
         self.plate = 0;
         self.print_status.clear();
         self.print_assignment_draft = None;
+        self.boolean = BooleanDraft::default();
         self.set_tool(Tool::Select);
     }
 
@@ -544,6 +574,7 @@ impl App {
         });
         if self.selected != id {
             self.print_assignment_draft = None;
+            self.boolean.preview = None;
         }
         self.selected = id;
         self.selected_bounds = self
@@ -567,6 +598,9 @@ impl App {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        if tool != self.tool {
+            self.boolean.preview = None;
+        }
         self.tool = tool;
         self.design.anchor = None;
         self.fit_key = None;
@@ -936,6 +970,7 @@ impl App {
                     self.t("Calibration Lab", "Laboratorio de calibración"),
                 ),
                 (Tool::Shapes, self.t("Shapes", "Formas")),
+                (Tool::Boolean, self.t("Boolean", "Booleanos")),
                 (Tool::Decoration, self.t("Text and SVG", "Texto y SVG")),
             ] {
                 if ui
@@ -943,7 +978,11 @@ impl App {
                         self.selected.is_some()
                             || matches!(
                                 tool,
-                                Tool::Select | Tool::Calibration | Tool::Decoration | Tool::Shapes
+                                Tool::Select
+                                    | Tool::Calibration
+                                    | Tool::Decoration
+                                    | Tool::Shapes
+                                    | Tool::Boolean
                             ),
                         egui::Button::selectable(self.tool == tool, label),
                     )
@@ -955,7 +994,8 @@ impl App {
                     }
                 }
             }
-            let enabled = self.project.objects.iter().any(|item| item.visible);
+            let enabled = self.boolean.preview.is_none()
+                && self.project.objects.iter().any(|item| item.visible);
             self.export_menu(ui, self.t("Export", "Exportar"), false, enabled);
         });
     }
@@ -998,22 +1038,40 @@ impl App {
     }
 
     fn visible_objects(&self) -> impl Iterator<Item = (&Object, Transform, DVec3)> {
-        self.project
+        let isolated = self
+            .boolean
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.isolated);
+        self.boolean
+            .preview
+            .as_ref()
+            .map_or(&self.project, |preview| &preview.project)
             .objects
             .iter()
             .filter(|object| object.visible)
+            .filter(move |object| isolated.is_none_or(|id| object.id == id))
             .filter_map(|object| {
                 if self.printing {
                     (object.print_placement().plate == self.plate)
                         .then(|| (object, object.print_transform(), DVec3::ZERO))
                 } else {
-                    Some((object, object.transform, self.shift(object.id)))
+                    let shift = if self.tool == Tool::Boolean {
+                        DVec3::ZERO
+                    } else {
+                        self.shift(object.id)
+                    };
+                    Some((object, object.transform, shift))
                 }
             })
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            if self.boolean.preview.is_some() {
+                ui.strong(self.t("Boolean preview", "Vista previa booleana"));
+                ui.separator();
+            }
             for (name, yaw, pitch) in [
                 (self.t("Isometric", "Isométrica"), -1.05, 0.52),
                 (self.t("Front", "Frente"), -std::f64::consts::FRAC_PI_2, 0.0),
@@ -1082,7 +1140,10 @@ impl App {
             &self.camera,
             self.visible_objects(),
             self.selected,
-            |object| self.project.part_color(object),
+            |object| {
+                self.boolean_tint(object.id)
+                    .or_else(|| self.project.part_color(object))
+            },
         );
         if self.tool == Tool::Inspect
             && self.show_mesh_issues
@@ -1212,6 +1273,7 @@ impl App {
                 }
             }
         } else if self.tool != Tool::Cut
+            && self.boolean.preview.is_none()
             && response.clicked_by(left)
             && let Some(point) = response.interact_pointer_pos()
         {
@@ -1358,6 +1420,9 @@ impl App {
                         ),
                         Job::Primitive => {
                             self.t("Building a solid shape…", "Generando una forma sólida…")
+                        }
+                        Job::Boolean => {
+                            self.t("Calculating solid regions…", "Calculando regiones sólidas…")
                         }
                     }
                 };

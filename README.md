@@ -39,6 +39,8 @@ Open **Materials** and choose a resin or filament template. Enter your product's
 
 In the development build, use **Shapes** to start a project with a box, sphere, cylinder, cone, torus, prism, pyramid, capsule, tube, ring, plate, or rounded box. Enter its dimensions and choose **Add shape** to create a closed mesh on the bed. Use **Transform** to position it and **Export** to save it as a printable part.
 
+Open **Boolean** and choose two visible, closed solids. **Divide target** splits the target into the volume inside the tool and the volume outside it. **Extract shared region** also keeps any volume outside the target from the tool. Use **Preview operation** to inspect the result, then select a result name to isolate it. After **Apply operation**, the resulting pieces are visible and the project retains both original meshes.
+
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.
 
 This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Starting with alpha 3, a cut can have multiple cylindrical or hexagonal connectors. Physical fit depends on the printer, material and process settings.

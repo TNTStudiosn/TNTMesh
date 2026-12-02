@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod boolean;
 pub mod calibration;
 pub mod decoration;
 pub mod dimensional;

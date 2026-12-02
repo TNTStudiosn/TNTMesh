@@ -10,6 +10,7 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::boolean::{self, Edit as BooleanEdit, Operation, Region};
 use crate::decoration::{Placement, Stencil, SurfaceMode};
 use crate::print_layout::{
     PrintAssignment, PrintGrouping, PrintPlacement, default_gap, valid_material, validate_gap,
@@ -22,6 +23,7 @@ const PRINT_LAYOUT_MAGIC: &[u8; 8] = b"TNTM\x03\0\0\0";
 const ASSIGNMENTS_MAGIC: &[u8; 8] = b"TNTM\x04\0\0\0";
 const PRINTERS_MAGIC: &[u8; 8] = b"TNTM\x05\0\0\0";
 const MATERIALS_MAGIC: &[u8; 8] = b"TNTM\x06\0\0\0";
+const BOOLEANS_MAGIC: &[u8; 8] = b"TNTM\x07\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
@@ -85,6 +87,8 @@ pub struct Project {
     pub joints: Vec<Joint>,
     #[serde(default)]
     decorations: Vec<Decoration>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    boolean_edits: Vec<BooleanEdit>,
     next_id: u64,
 }
 
@@ -99,6 +103,7 @@ impl Default for Project {
             objects: Vec::new(),
             joints: Vec::new(),
             decorations: Vec::new(),
+            boolean_edits: Vec::new(),
             next_id: 0,
         }
     }
@@ -117,6 +122,61 @@ impl Project {
 
     pub fn object_mut(&mut self, id: u64) -> Option<&mut Object> {
         self.objects.iter_mut().find(|object| object.id == id)
+    }
+
+    pub fn boolean_edits(&self) -> &[BooleanEdit] {
+        &self.boolean_edits
+    }
+
+    pub fn apply_boolean(
+        &mut self,
+        target: u64,
+        tool: u64,
+        operation: Operation,
+        label: impl Fn(Region) -> String,
+        checkpoint: impl Fn() -> Result<()>,
+    ) -> Result<Vec<(u64, Region)>> {
+        if target == tool {
+            return Err(Error::Invalid("Choose two different models"));
+        }
+        let visible = |id| {
+            self.object(id)
+                .filter(|object| object.visible)
+                .ok_or(Error::Invalid("Choose two visible models"))
+        };
+        let (target_object, tool_object) = (visible(target)?, visible(tool)?);
+        let regions = boolean::build(target_object, tool_object, operation, &checkpoint)?;
+        let mut result = self.clone();
+        let mut pieces = Vec::with_capacity(regions.len());
+        for (region, mesh) in regions {
+            checkpoint()?;
+            let source = if region == Region::Tool {
+                tool_object
+            } else {
+                target_object
+            };
+            let id = result.insert(label(region), mesh)?;
+            result
+                .object_mut(id)
+                .expect("inserted boolean result")
+                .print_assignment = source.print_assignment.clone();
+            pieces.push((id, region));
+        }
+        for id in [target, tool] {
+            result
+                .object_mut(id)
+                .expect("verified boolean operand")
+                .visible = false;
+        }
+        result.boolean_edits.push(BooleanEdit {
+            target,
+            tool,
+            operation,
+            results: pieces.iter().map(|&(id, _)| id).collect(),
+        });
+        checkpoint()?;
+        *self = result;
+        Ok(pieces)
     }
 
     pub fn visible_bounds(&self) -> Option<Bounds> {
@@ -346,6 +406,7 @@ impl Project {
         if self.objects.len() > MAX_OBJECTS
             || self.joints.len() > self.objects.len() / 2
             || self.decorations.len() > self.objects.len()
+            || self.boolean_edits.len() > self.objects.len()
         {
             return Err(Error::Invalid("The project has too many objects or joints"));
         }
@@ -417,6 +478,22 @@ impl Project {
                 ));
             }
         }
+        for edit in &self.boolean_edits {
+            if !edit.operation.result_count(edit.results.len())
+                || [edit.target, edit.tool]
+                    .into_iter()
+                    .any(|source| !ids.contains(&source) || !sources.insert(source))
+                || edit.results.iter().any(|&piece| {
+                    piece <= edit.target.max(edit.tool)
+                        || !ids.contains(&piece)
+                        || !pieces.insert(piece)
+                })
+            {
+                return Err(Error::Invalid(
+                    "The project contains an invalid boolean relationship",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -449,6 +526,7 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
     if ![
+        BOOLEANS_MAGIC,
         MATERIALS_MAGIC,
         PRINTERS_MAGIC,
         ASSIGNMENTS_MAGIC,
@@ -497,14 +575,21 @@ pub fn load(path: &Path) -> Result<Project> {
             "This project contains print assignments from a newer schema",
         ));
     }
-    if ![PRINTERS_MAGIC, MATERIALS_MAGIC].contains(&&header) && project.uses_new_printers() {
+    if ![PRINTERS_MAGIC, MATERIALS_MAGIC, BOOLEANS_MAGIC].contains(&&header)
+        && project.uses_new_printers()
+    {
         return Err(Error::Invalid(
             "This project contains printer profiles from a newer schema",
         ));
     }
-    if &header != MATERIALS_MAGIC && project.uses_material_profiles() {
+    if ![MATERIALS_MAGIC, BOOLEANS_MAGIC].contains(&&header) && project.uses_material_profiles() {
         return Err(Error::Invalid(
             "This project contains material profiles from a newer schema",
+        ));
+    }
+    if &header != BOOLEANS_MAGIC && !project.boolean_edits.is_empty() {
+        return Err(Error::Invalid(
+            "This project contains boolean edits from a newer schema",
         ));
     }
     project.validate()?;
@@ -520,7 +605,9 @@ pub fn save(path: &Path, project: &Project) -> Result<()> {
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
     {
         let mut writer = BufWriter::new(output.as_file_mut());
-        writer.write_all(if project.uses_material_profiles() {
+        writer.write_all(if !project.boolean_edits.is_empty() {
+            BOOLEANS_MAGIC
+        } else if project.uses_material_profiles() {
             MATERIALS_MAGIC
         } else if project.uses_new_printers() {
             PRINTERS_MAGIC

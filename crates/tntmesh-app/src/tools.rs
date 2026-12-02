@@ -15,13 +15,17 @@ impl App {
             self.print_inspector(ui);
             return;
         }
+        if self.tool == Tool::Boolean {
+            self.boolean_controls(ui);
+            return;
+        }
         let tool_name = match self.tool {
             Tool::Select => self.t("Properties", "Propiedades"),
             Tool::Transform => self.t("Transform", "Transformar"),
             Tool::Cut => self.t("Straight cut", "Corte recto"),
             Tool::Connect => self.t("Pin and socket", "Espiga y cavidad"),
             Tool::Inspect => self.t("Print check", "Revisión de impresión"),
-            Tool::Calibration => return,
+            Tool::Calibration | Tool::Boolean => return,
             Tool::Decoration => self.t("Text and SVG", "Texto y SVG"),
             Tool::Shapes => self.t("Solid shapes", "Formas sólidas"),
         };
@@ -61,7 +65,7 @@ impl App {
                 Tool::Cut => self.cut_controls(ui, id),
                 Tool::Connect => self.connector_controls(ui, id),
                 Tool::Inspect => self.inspect_controls(ui, id),
-                Tool::Calibration => return,
+                Tool::Calibration | Tool::Boolean => return,
             }
             ui.separator();
         }

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod boolean;
 mod calibration;
 mod decoration;
 mod dimensional;
