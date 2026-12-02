@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.3
 
 - Added mesh topology inspection, viewport highlights for problem edges, and cleanup of exact duplicate vertices and faces and zero-area triangles.
 - Added repeated pin-and-socket placement on a cut, with spacing checks between existing and proposed cavities.
+- Added an independent print workspace with automatic arrangement over multiple beds, manual placement and rotation, footprint clearance checks, and STL export per bed.
 
 ## 0.1.0-alpha.2
 

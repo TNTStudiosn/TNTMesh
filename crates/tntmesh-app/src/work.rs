@@ -29,6 +29,7 @@ pub enum Job {
     Validate,
     Diagnose,
     Clean,
+    Arrange,
 }
 
 pub enum Outcome {

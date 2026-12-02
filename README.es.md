@@ -19,13 +19,15 @@ Descarga el instalador o el ZIP portable de Windows x64 en [GitHub Releases](htt
 
 Gira la vista con el botón derecho, desplázala con el botón central y usa la rueda para acercar o alejar. La barra del visor incluye vistas frontal, lateral derecha, superior e isométrica.
 
+A partir de alpha 3, cambia de **Ensamblaje** a **Camas de impresión** para orientar las piezas. Elige la impresora y la separación mínima, y pulsa **Distribuir** para colocar las piezas visibles en una o más camas. Selecciona una pieza para ajustar su posición y rotación o moverla a otra cama. **Exportar STL de la cama** usa las posiciones de impresión de la cama activa. La revisión usa huellas rectangulares y el volumen nominal de la impresora. Comprueba los soportes y las trayectorias en el laminador.
+
 En **Laboratorio de calibración**, exporta una espiga de referencia y las cavidades etiquetadas como STL. Imprímelas en vertical, prueba el ajuste y registra el resultado. Elige **Usar impresora y material en el proyecto** para aplicar la holgura medida a nuevos conectores verticales con la misma forma, ancho, largo y holgura axial.
 
 En **Texto y SVG**, crea una pieza independiente o elige **Relieve**, **Grabado** o **Incrustación** y haz clic en una superficie. Aplica el diseño antes de cortar el modelo. Una incrustación se exporta como una pieza aparte junto al modelo modificado.
 
 TNTMesh crea copias de recuperación de los cambios sin guardar. Tras un cierre inesperado, elige una copia al iniciar o abre **Proyecto → Recuperar proyecto sin guardar**. El proyecto recuperado se abre como una copia sin guardar.
 
-Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. La compilación de desarrollo admite varios conectores cilíndricos o hexagonales por corte. La revisión dimensional usa el volumen nominal de la impresora. El ajuste físico depende de la impresora, el material y la configuración de impresión.
+Esta es una versión preliminar para Windows x64. El corte y los conectores requieren sólidos cerrados con orientación consistente. A partir de alpha 3, puedes colocar varios conectores cilíndricos o hexagonales por corte. El ajuste físico depende de la impresora, el material y la configuración de impresión.
 
 ## Compilar desde el código fuente
 

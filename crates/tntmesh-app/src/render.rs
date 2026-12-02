@@ -6,7 +6,7 @@ use eframe::{
     egui_wgpu,
 };
 use glam::{DMat4, DVec3, DVec4};
-use tntmesh_core::{Bounds, Mesh, Object, Plane};
+use tntmesh_core::{Bounds, Mesh, Object, Plane, Transform};
 use wgpu::util::DeviceExt as _;
 
 pub struct Camera {
@@ -113,17 +113,16 @@ impl Camera {
         &self,
         rect: Rect,
         pos: Pos2,
-        objects: impl Iterator<Item = (&'a Object, DVec3)>,
+        objects: impl Iterator<Item = (&'a Object, Transform, DVec3)>,
     ) -> Option<Hit> {
         let direction = self.eye_direction();
         let origin = self.world_at(rect, pos);
         objects
-            .filter_map(|(object, shift)| {
-                let rotation = object.transform.rotation();
+            .filter_map(|(object, transform, shift)| {
+                let rotation = transform.rotation();
                 let inverse = rotation.inverse();
-                let from =
-                    inverse * (origin - object.transform.position - shift) / object.transform.scale;
-                let along = inverse * direction / object.transform.scale;
+                let from = inverse * (origin - transform.position - shift) / transform.scale;
+                let along = inverse * direction / transform.scale;
                 let vertices = object.mesh.vertices();
                 let (distance, normal) = object
                     .mesh
@@ -135,7 +134,7 @@ impl Camera {
                         Some((distance, (b - a).cross(c - a)))
                     })
                     .max_by(|a, b| a.0.total_cmp(&b.0))?;
-                let normal = (rotation * (normal / object.transform.scale)).normalize_or_zero();
+                let normal = (rotation * (normal / transform.scale)).normalize_or_zero();
                 Some((
                     distance,
                     Hit {
@@ -337,13 +336,12 @@ pub fn paint_models<'a>(
     painter: &egui::Painter,
     rect: Rect,
     camera: &Camera,
-    objects: impl Iterator<Item = (&'a Object, DVec3)>,
+    objects: impl Iterator<Item = (&'a Object, Transform, DVec3)>,
     selected: Option<u64>,
 ) {
     let view = camera.matrix(rect);
     let draws = objects
-        .map(|(object, shift)| {
-            let transform = object.transform;
+        .map(|(object, transform, shift)| {
             let model = DMat4::from_scale_rotation_translation(
                 transform.scale,
                 transform.rotation(),

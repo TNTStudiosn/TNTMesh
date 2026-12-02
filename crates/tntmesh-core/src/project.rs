@@ -11,12 +11,14 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::decoration::{Placement, Stencil, SurfaceMode};
+use crate::print_layout::{PrintPlacement, default_gap, validate_gap};
 use crate::{Bounds, Connector, Error, Mesh, Plane, Result, Transform, connect, split};
 
 const LEGACY_MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
-const MAGIC: &[u8; 8] = b"TNTM\x02\0\0\0";
+const CONNECTORS_MAGIC: &[u8; 8] = b"TNTM\x02\0\0\0";
+const MAGIC: &[u8; 8] = b"TNTM\x03\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_OBJECTS: usize = 512;
+pub(crate) const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -59,6 +61,8 @@ pub struct Object {
     pub mesh: Arc<Mesh>,
     pub transform: Transform,
     pub visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print: Option<PrintPlacement>,
 }
 
 impl Object {
@@ -92,16 +96,32 @@ struct Decoration {
     insert: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub printer: Printer,
     #[serde(default)]
     pub material: String,
+    #[serde(default = "default_gap")]
+    pub print_gap: f64,
     pub objects: Vec<Object>,
     pub joints: Vec<Joint>,
     #[serde(default)]
     decorations: Vec<Decoration>,
     next_id: u64,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            printer: Printer::default(),
+            material: String::new(),
+            print_gap: default_gap(),
+            objects: Vec::new(),
+            joints: Vec::new(),
+            decorations: Vec::new(),
+            next_id: 0,
+        }
+    }
 }
 
 impl Project {
@@ -128,6 +148,11 @@ impl Project {
             let object = self.object_mut(added).expect("inserted object");
             let center = bounds.center();
             object.transform.position = -DVec3::new(center.x, center.y, bounds.min.z);
+            object.print = Some(PrintPlacement {
+                plate: 0,
+                position: object.transform.position,
+                rotation_deg: DVec3::ZERO,
+            });
         }
         Ok(added)
     }
@@ -159,6 +184,7 @@ impl Project {
             mesh: Arc::new(mesh),
             transform: Transform::default(),
             visible: true,
+            print: None,
         });
         Ok(id)
     }
@@ -301,6 +327,7 @@ impl Project {
     }
 
     fn validate(&self) -> Result<()> {
+        validate_gap(self.print_gap)?;
         if self.material.chars().count() > 80 || self.material.chars().any(char::is_control) {
             return Err(Error::Invalid(
                 "The project contains an invalid material name",
@@ -331,6 +358,9 @@ impl Project {
             }
             object.mesh.validate()?;
             object.transform.validate()?;
+            if object.print.is_some() {
+                object.print_placement().validate(object.transform.scale)?;
+            }
         }
         let mut sources = HashSet::new();
         let mut pieces = HashSet::new();
@@ -388,7 +418,7 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut input = BufReader::new(file);
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
-    if &header != MAGIC && &header != LEGACY_MAGIC {
+    if ![MAGIC, CONNECTORS_MAGIC, LEGACY_MAGIC].contains(&&header) {
         return Err(Error::Invalid(
             "The project file format or version is unsupported",
         ));
@@ -408,6 +438,11 @@ pub fn load(path: &Path) -> Result<Project> {
     {
         return Err(Error::Invalid(
             "This project contains connectors from a newer schema",
+        ));
+    }
+    if &header != MAGIC && project.objects.iter().any(|object| object.print.is_some()) {
+        return Err(Error::Invalid(
+            "This project contains print placements from a newer schema",
         ));
     }
     project.validate()?;
@@ -488,6 +523,18 @@ mod tests {
         assert_eq!(specs.len(), 2);
         assert!(specs[1].1.hexagonal);
         assert_eq!(specs[1].1.radial_clearance, 0.25);
+        let mut v2 = serde_json::to_value(&project)?;
+        v2.as_object_mut()
+            .ok_or("invalid fixture")?
+            .remove("print_gap");
+        let mut legacy = File::create(&path)?;
+        legacy.write_all(CONNECTORS_MAGIC)?;
+        let mut encoder = ZlibEncoder::new(legacy, Compression::fast());
+        serde_json::to_writer(&mut encoder, &v2)?;
+        encoder.finish()?;
+        let legacy = load(&path)?;
+        assert_eq!(legacy.print_gap, default_gap());
+        assert_eq!(legacy.joints[0].connectors().count(), 2);
         for id in [socket, pin] {
             let object = project.object(id).ok_or("missing connector piece")?;
             let stl_path = folder.path().join(format!("part-{id}.stl"));

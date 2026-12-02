@@ -5,6 +5,7 @@ pub mod decoration;
 mod geometry;
 pub mod mesh_health;
 mod model;
+pub mod print_layout;
 mod project;
 pub mod stl;
 

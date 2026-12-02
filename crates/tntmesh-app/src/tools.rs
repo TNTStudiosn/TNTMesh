@@ -1,5 +1,6 @@
 use eframe::egui::{self, Color32, Key, RichText};
 use glam::DVec3;
+use tntmesh_core::print_layout::MAX_PLATES;
 use tntmesh_core::{
     Connector, Plane, Printer, Transform, calibration::Key as CalibrationKey, stl, validate_solid,
 };
@@ -11,6 +12,10 @@ use crate::{
 
 impl App {
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
+        if self.printing {
+            self.print_inspector(ui);
+            return;
+        }
         let tool_name = match self.tool {
             Tool::Select => self.t("Properties", "Propiedades"),
             Tool::Transform => self.t("Transform", "Transformar"),
@@ -81,6 +86,9 @@ impl App {
             let mut project = self.project.clone();
             project.printer = printer;
             self.replace(project, self.selected);
+            if self.printing {
+                self.fit();
+            }
         }
         let volume = printer.size();
         ui.weak(format!(
@@ -92,7 +100,7 @@ impl App {
             self.lang
                 .t("Show print volume", "Mostrar volumen de impresión"),
         );
-        if !self.project.joints.is_empty() {
+        if !self.printing && !self.project.joints.is_empty() {
             ui.separator();
             ui.label(RichText::new(self.t("Assembly", "Ensamblaje")).strong());
             ui.add(
@@ -106,6 +114,201 @@ impl App {
                     .clicked()
             {
                 self.explode = 0.0;
+            }
+        }
+    }
+
+    pub fn print_toolbar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        let mut plate = self.plate;
+        let end = self.last_occupied_plate();
+        egui::ComboBox::from_id_salt("active-print-bed")
+            .selected_text(format!("{} {}", lang.t("Bed", "Cama"), plate + 1))
+            .show_ui(ui, |ui| {
+                for bed in 0..=end {
+                    ui.selectable_value(
+                        &mut plate,
+                        bed,
+                        format!("{} {}", lang.t("Bed", "Cama"), bed + 1),
+                    );
+                }
+            });
+        if plate != self.plate {
+            self.change_plate(plate);
+        }
+        if ui
+            .add_enabled(
+                self.project.objects.iter().any(|object| object.visible),
+                egui::Button::new(lang.t("Auto arrange", "Distribuir")),
+            )
+            .clicked()
+        {
+            let mut project = self.project.clone();
+            let selected = self.selected;
+            self.start(ui.ctx(), Job::Arrange, move |cancel| {
+                project.arrange_print(|| cancel.checkpoint())?;
+                Ok(Outcome::Edited(project, selected, true))
+            });
+        }
+        let exportable = !self.print_status.is_empty()
+            && self
+                .print_status
+                .iter()
+                .all(|part| !part.outside && !part.clearance && !part.floating);
+        if ui
+            .add_enabled(
+                exportable,
+                egui::Button::new(lang.t("Export bed STL", "Exportar STL de la cama")),
+            )
+            .on_disabled_hover_text(lang.t(
+                "Place parts on the bed, within the print volume and with enough gap.",
+                "Coloca las piezas sobre la cama, dentro del volumen y con suficiente separación.",
+            ))
+            .clicked()
+        {
+            self.export_dialog(ui.ctx(), false);
+        }
+    }
+
+    fn print_inspector(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        ui.heading(lang.t("Print bed", "Cama de impresión"));
+        ui.add_space(6.);
+        self.printer_controls(ui);
+        let mut gap = self.project.print_gap;
+        if measure(
+            ui,
+            lang.t("Minimum gap", "Separación mínima"),
+            &mut gap,
+            0.0..=30.0,
+        ) {
+            let mut project = self.project.clone();
+            project.print_gap = gap;
+            self.replace(project, self.selected);
+        }
+        ui.separator();
+        if self.print_status.is_empty() {
+            ui.weak(lang.t("This bed is empty.", "Esta cama está vacía."));
+            return;
+        }
+        let check = [
+            (
+                self.print_status.iter().filter(|part| part.outside).count(),
+                lang.t("outside volume", "fuera del volumen"),
+            ),
+            (
+                self.print_status
+                    .iter()
+                    .filter(|part| part.clearance)
+                    .count(),
+                lang.t(
+                    "overlap or insufficient gap",
+                    "con superposición o poca separación",
+                ),
+            ),
+            (
+                self.print_status
+                    .iter()
+                    .filter(|part| part.floating)
+                    .count(),
+                lang.t("above bed", "sobre la cama sin contacto"),
+            ),
+        ];
+        ui.label(format!(
+            "{} {}",
+            self.print_status.len(),
+            lang.t("on this bed", "en esta cama")
+        ));
+        for (count, label) in check {
+            if count > 0 {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("{count} {label}"));
+            }
+        }
+        let Some(id) = self.selected else {
+            ui.weak(lang.t(
+                "Select a part to orient it.",
+                "Selecciona una pieza para orientarla.",
+            ));
+            return;
+        };
+        let object = self.project.object(id).expect("selection exists");
+        let status = self
+            .print_status
+            .iter()
+            .find(|status| status.id == id)
+            .expect("selected part is on the bed");
+        ui.add_space(8.);
+        ui.label(RichText::new(&object.name).strong());
+        let size = status.bounds.size();
+        ui.monospace(format!("{:.2} × {:.2} × {:.2} mm", size.x, size.y, size.z));
+        if status.outside {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                lang.t("Outside print volume", "Fuera del volumen"),
+            );
+        }
+        if status.clearance {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                lang.t(
+                    "Insufficient footprint clearance",
+                    "Separación insuficiente entre huellas",
+                ),
+            );
+        }
+        let original = object.print_placement();
+        let mut placement = original;
+        ui.label(lang.t("Position (mm)", "Posición (mm)"));
+        vector_inputs(ui, &mut placement.position, 0.2, -1_000_000.0..=1_000_000.0);
+        ui.label(lang.t("Rotation (°)", "Rotación (°)"));
+        vector_inputs(ui, &mut placement.rotation_deg, 0.5, -360_000.0..=360_000.0);
+        let mut transform = Transform {
+            position: placement.position,
+            rotation_deg: placement.rotation_deg,
+            scale: object.transform.scale,
+        };
+        if ui
+            .button(lang.t("Place on bed", "Bajar a la cama"))
+            .clicked()
+        {
+            transform.position.z -= transform.bounds(&object.mesh).min.z;
+        }
+        if ui
+            .button(lang.t("Center on bed", "Centrar en la cama"))
+            .clicked()
+        {
+            let center = transform.bounds(&object.mesh).center();
+            transform.position -= center.with_z(0.0);
+        }
+        placement.position = transform.position;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(lang.t("Move to bed", "Mover a la cama"));
+            let end = self.last_occupied_plate();
+            egui::ComboBox::from_id_salt("piece-print-bed")
+                .selected_text((placement.plate + 1).to_string())
+                .show_ui(ui, |ui| {
+                    for bed in 0..=end {
+                        ui.selectable_value(&mut placement.plate, bed, (bed + 1).to_string());
+                    }
+                    if end + 1 < MAX_PLATES {
+                        ui.selectable_value(
+                            &mut placement.plate,
+                            end + 1,
+                            lang.t("New bed", "Nueva cama"),
+                        );
+                    }
+                });
+        });
+        if placement != original {
+            if let Err(error) = transform.validate() {
+                self.report(error.to_string(), true);
+                return;
+            }
+            let mut project = self.project.clone();
+            project.object_mut(id).expect("selection exists").print = Some(placement);
+            self.replace(project, Some(id));
+            if placement.plate != original.plate {
+                self.fit();
             }
         }
     }
@@ -436,20 +639,34 @@ impl App {
             .project
             .objects
             .iter()
-            .filter(|object| object.visible && (!selected_only || Some(object.id) == self.selected))
-            .cloned()
+            .filter(|object| {
+                object.visible
+                    && (!selected_only || Some(object.id) == self.selected)
+                    && (!self.printing || object.print_placement().plate == self.plate)
+            })
+            .map(|object| {
+                (
+                    object.clone(),
+                    if self.printing {
+                        object.print_transform()
+                    } else {
+                        object.transform
+                    },
+                )
+            })
             .collect();
         match objects.as_slice() {
             [] => {}
-            [object] => {
+            [(object, transform)] => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("STL", &["stl"])
                     .set_file_name(format!("{}.stl", file_stem(&object.name)))
                     .save_file()
                 {
                     let object = object.clone();
+                    let transform = *transform;
                     self.start(ctx, Job::Export, move |_| {
-                        stl::write(&path, &object.mesh.transformed(object.transform)?, true)?;
+                        stl::write(&path, &object.mesh.transformed(transform)?, true)?;
                         Ok(Outcome::Exported(path))
                     });
                 }
@@ -466,13 +683,13 @@ impl App {
                         let folder = tempfile::Builder::new()
                             .prefix("TNTMesh-STL-")
                             .tempdir_in(parent)?;
-                        for (index, object) in objects.iter().enumerate() {
+                        for (index, (object, transform)) in objects.iter().enumerate() {
                             let file = folder.path().join(format!(
                                 "{:02}-{}.stl",
                                 index + 1,
                                 file_stem(&object.name)
                             ));
-                            stl::write(&file, &object.mesh.transformed(object.transform)?, false)?;
+                            stl::write(&file, &object.mesh.transformed(*transform)?, false)?;
                         }
                         Ok(Outcome::Exported(folder.keep()))
                     });

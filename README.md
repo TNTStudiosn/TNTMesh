@@ -19,13 +19,15 @@ Download the Windows x64 installer or portable ZIP from [GitHub Releases](https:
 
 Right-drag to orbit, middle-drag to pan, and scroll to zoom. The viewport toolbar provides front, right, top and isometric views.
 
+Starting with alpha 3, switch from **Assembly** to **Print layout** to orient parts for printing. Choose the printer and minimum gap, then use **Auto arrange** to place the visible pieces across one or more beds. Select a part to adjust its position and rotation or move it to another bed. **Export bed STL** writes the current bed's pieces using their print positions. The layout check uses rectangular footprints and the printer's nominal volume. Check supports and toolpaths in your slicer.
+
 Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
 
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.
 
-This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. The development build supports multiple cylindrical or hexagonal connectors per cut. The print-volume check compares model bounds with the nominal printer volume. Physical fit depends on the printer, material and process settings.
+This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Starting with alpha 3, a cut can have multiple cylindrical or hexagonal connectors. Physical fit depends on the printer, material and process settings.
 
 ## Build from source
 

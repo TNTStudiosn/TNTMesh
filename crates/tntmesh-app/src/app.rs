@@ -6,7 +6,8 @@ use eframe::egui::{
 use glam::DVec3;
 use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
 use tntmesh_core::mesh_health::{EdgeProblem, Topology};
-use tntmesh_core::{Bounds, Connector, Object, Plane, Project, stl};
+use tntmesh_core::print_layout::PrintStatus;
+use tntmesh_core::{Bounds, Connector, Object, Plane, Project, Transform, stl};
 
 use crate::{
     calibration::Lab,
@@ -72,6 +73,10 @@ pub struct App {
     pub path: Option<PathBuf>,
     pub tool: Tool,
     pub camera: Camera,
+    pub printing: bool,
+    pub plate: usize,
+    pub print_status: Vec<PrintStatus>,
+    alternate_camera: Camera,
     pub volume_visible: bool,
     pub light: bool,
     pub explode: f64,
@@ -125,6 +130,10 @@ impl App {
             path: None,
             tool: Tool::Select,
             camera: Camera::default(),
+            printing: false,
+            plate: 0,
+            print_status: Vec::new(),
+            alternate_camera: Camera::default(),
             volume_visible: true,
             explode: 0.0,
             cut: None,
@@ -252,6 +261,7 @@ impl App {
                         self.t("Printable design created", "Diseño imprimible creado")
                     }
                     Job::Clean => self.t("Clean copy created", "Copia limpia creada"),
+                    Job::Arrange => self.t("Print beds arranged", "Camas de impresión organizadas"),
                     _ => "",
                 };
                 if matches!(job, Job::Cut) {
@@ -352,12 +362,14 @@ impl App {
         self.revision = self.next_revision;
         self.validation.clear();
         self.topology = None;
+        self.refresh_print_view(selected);
         self.select(selected);
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
         self.project = snapshot.project;
         self.revision = snapshot.revision;
+        self.refresh_print_view(snapshot.selected);
         self.select(snapshot.selected);
         self.validation.clear();
         self.topology = None;
@@ -391,17 +403,76 @@ impl App {
         self.saved_revision = 0;
         self.explode = 0.0;
         self.camera = Camera::default();
+        self.alternate_camera = Camera::default();
+        self.printing = false;
+        self.plate = 0;
+        self.print_status.clear();
         self.set_tool(Tool::Select);
+    }
+
+    fn refresh_print_view(&mut self, selection: Option<u64>) {
+        if self.printing {
+            if let Some(object) = selection.and_then(|id| self.project.object(id)) {
+                self.plate = object.print_placement().plate;
+            } else {
+                self.plate = self.plate.min(self.last_occupied_plate());
+            }
+            self.print_status = self.project.print_status(self.plate);
+        }
+    }
+
+    pub fn last_occupied_plate(&self) -> usize {
+        self.project
+            .objects
+            .iter()
+            .filter(|object| object.visible)
+            .map(|object| object.print_placement().plate)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn change_plate(&mut self, plate: usize) {
+        self.plate = plate;
+        self.print_status = self.project.print_status(plate);
+        self.select(self.selected);
+        self.fit();
+    }
+
+    fn change_workspace(&mut self, printing: bool) {
+        if self.printing == printing {
+            return;
+        }
+        self.printing = printing;
+        std::mem::swap(&mut self.camera, &mut self.alternate_camera);
+        self.set_tool(Tool::Select);
+        self.refresh_print_view(self.selected);
+        self.select(self.selected);
+        if printing {
+            self.fit();
+            self.compact_panels = true;
+        }
     }
 
     pub fn select(&mut self, id: Option<u64>) {
         self.design.anchor = None;
-        self.selected =
-            id.filter(|&id| self.project.object(id).is_some_and(|object| object.visible));
+        self.selected = id.filter(|&id| {
+            self.project.object(id).is_some_and(|object| {
+                object.visible && (!self.printing || object.print_placement().plate == self.plate)
+            })
+        });
         self.selected_bounds = self
             .selected
             .and_then(|id| self.project.object(id))
-            .map(Object::bounds);
+            .and_then(|object| {
+                if self.printing {
+                    self.print_status
+                        .iter()
+                        .find(|status| status.id == object.id)
+                        .map(|status| status.bounds)
+                } else {
+                    Some(object.bounds())
+                }
+            });
         self.cut = None;
         self.connector_at = None;
         if let Some(bounds) = self.selected_bounds {
@@ -425,9 +496,23 @@ impl App {
     }
 
     pub fn fit(&mut self) {
+        if self.printing {
+            let half = self.project.printer.size() * 0.5;
+            let bed = Bounds {
+                min: (-half).with_z(0.0),
+                max: half.with_z(0.0),
+            };
+            let bounds = self
+                .print_status
+                .iter()
+                .map(|status| status.bounds)
+                .fold(bed, Bounds::union);
+            self.camera.fit(bounds);
+            return;
+        }
         let bounds = self
             .visible_objects()
-            .map(|(object, shift)| {
+            .map(|(object, _, shift)| {
                 let bounds = object.bounds();
                 Bounds {
                     min: bounds.min + shift,
@@ -706,6 +791,23 @@ impl App {
         });
         ui.add_space(5.);
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(!self.printing, self.t("Assembly", "Ensamblaje"))
+                .clicked()
+            {
+                self.change_workspace(false);
+            }
+            if ui
+                .selectable_label(self.printing, self.t("Print layout", "Camas de impresión"))
+                .clicked()
+            {
+                self.change_workspace(true);
+            }
+            ui.separator();
+            if self.printing {
+                self.print_toolbar(ui);
+                return;
+            }
             for (tool, label) in [
                 (Tool::Select, self.t("Select", "Seleccionar")),
                 (Tool::Transform, self.t("Transform", "Transformar")),
@@ -757,6 +859,9 @@ impl App {
         let mut selected = self.selected;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for item in self.project.objects.iter().rev() {
+                if self.printing && (!item.visible || item.print_placement().plate != self.plate) {
+                    continue;
+                }
                 if item.visible {
                     if ui
                         .selectable_label(selected == Some(item.id), &item.name)
@@ -781,12 +886,19 @@ impl App {
         }
     }
 
-    fn visible_objects(&self) -> impl Iterator<Item = (&Object, DVec3)> {
+    fn visible_objects(&self) -> impl Iterator<Item = (&Object, Transform, DVec3)> {
         self.project
             .objects
             .iter()
             .filter(|object| object.visible)
-            .map(|object| (object, self.shift(object.id)))
+            .filter_map(|object| {
+                if self.printing {
+                    (object.print_placement().plate == self.plate)
+                        .then(|| (object, object.print_transform(), DVec3::ZERO))
+                } else {
+                    Some((object, object.transform, self.shift(object.id)))
+                }
+            })
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui) {
@@ -1104,6 +1216,9 @@ impl App {
                             "Cleaning duplicate geometry…",
                             "Eliminando geometría duplicada…",
                         ),
+                        Job::Arrange => {
+                            self.t("Arranging print beds…", "Organizando camas de impresión…")
+                        }
                         Job::Calibration => self.t(
                             "Building calibration samples…",
                             "Generando muestras de calibración…",
