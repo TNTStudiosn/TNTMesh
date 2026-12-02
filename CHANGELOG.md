@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.5
 
 - Added a printer manager with factory presets, editable FDM and resin profiles, favorites, a default for new projects, and JSON import and export.
 - Added rectangular and circular bed checks, side and top margins, excluded regions, and profile-based origins for STL. Projects retain copies of their custom printer settings.
