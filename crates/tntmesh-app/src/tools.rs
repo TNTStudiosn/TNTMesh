@@ -264,6 +264,9 @@ impl App {
                     self.project.part_material(object),
                     *spec,
                 )
+                .and_then(|key| {
+                    key.with_material_profile(self.project.part_material_profile(object))
+                })
             };
             let key = key_for(a)?;
             (Some(&key) == key_for(b).as_ref()).then_some(key)
@@ -297,7 +300,15 @@ impl App {
             }
         } else if let [Some(a), Some(b)] = [piece_a, piece_b]
             && self.project.part_printer(a) == self.project.part_printer(b)
-            && let Some(clearance) = self.project.part_printer(a).connector_clearance()
+            && let Some(clearance) = self
+                .project
+                .part_material_profile(a)
+                .filter(|profile| {
+                    Some(*profile) == self.project.part_material_profile(b)
+                        && profile.family.technology() == self.project.part_printer(a).technology()
+                })
+                .and_then(|profile| profile.connector_clearance())
+                .or_else(|| self.project.part_printer(a).connector_clearance())
         {
             if ui
                 .small_button(lang.t("Use profile clearance", "Usar holgura del perfil"))

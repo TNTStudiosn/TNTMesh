@@ -394,6 +394,7 @@ pub fn paint_models<'a>(
     camera: &Camera,
     objects: impl Iterator<Item = (&'a Object, Transform, DVec3)>,
     selected: Option<u64>,
+    color_for: impl Fn(&Object) -> Option<[u8; 3]>,
 ) {
     let view = camera.matrix(rect);
     let draws = objects
@@ -405,7 +406,7 @@ pub fn paint_models<'a>(
             );
             let tint = if selected == Some(object.id) {
                 [0.96, 0.60, 0.36, 1.0]
-            } else if let Some([r, g, b]) = object.print_assignment.color {
+            } else if let Some([r, g, b]) = color_for(object) {
                 let to_float = |channel| f32::from(channel) / 255.0;
                 [to_float(r), to_float(g), to_float(b), 1.0]
             } else if object.id % 2 == 0 {

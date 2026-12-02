@@ -5,6 +5,8 @@
 - Added a printer manager with factory presets, editable FDM and resin profiles, favorites, a default for new projects, and JSON import and export.
 - Added rectangular and circular bed checks, side and top margins, excluded regions, and profile-based origins for STL. Projects retain copies of their custom printer settings.
 - Added per-part printer fitting across right-angle orientations, with a separate bed when needed.
+- Added reusable resin and filament profiles with density, price, color, connector clearance, dimensional compensation and minimum wall thickness. Projects and parts retain the settings they were assigned.
+- Added material compatibility checks to print beds and linked measured connector fits to saved material profiles.
 
 ## 0.1.0-alpha.4
 

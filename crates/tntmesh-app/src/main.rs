@@ -4,6 +4,7 @@
 mod app;
 mod calibration;
 mod decoration;
+mod material_manager;
 mod print_workspace;
 mod printer_manager;
 mod recovery;

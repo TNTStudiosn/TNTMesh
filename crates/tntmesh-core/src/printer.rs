@@ -372,6 +372,13 @@ impl Printer {
         }
     }
 
+    pub fn technology(&self) -> Technology {
+        match self {
+            Self::Custom(profile) => profile.technology,
+            _ => self.preset().technology,
+        }
+    }
+
     pub fn connector_clearance(&self) -> Option<f64> {
         match self {
             Self::Custom(profile) => profile

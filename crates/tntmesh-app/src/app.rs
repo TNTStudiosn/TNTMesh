@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 use glam::DVec3;
 use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
+use tntmesh_core::material::MaterialLibrary;
 use tntmesh_core::mesh_health::{EdgeProblem, Topology};
 use tntmesh_core::print_layout::{PrintAssignment, PrintStatus};
 use tntmesh_core::printer::PrinterLibrary;
@@ -13,6 +14,7 @@ use tntmesh_core::{Bounds, Connector, Object, Plane, Printer, Project, Transform
 use crate::{
     calibration::Lab,
     decoration::Design,
+    material_manager::MaterialEditor,
     printer_manager::PrinterEditor,
     recovery::{Entry, Recovery},
     render::{self, Camera},
@@ -82,6 +84,9 @@ pub struct App {
     pub printers: PrinterLibrary,
     pub printer_editor: Option<PrinterEditor>,
     pub printers_changed: bool,
+    pub materials: MaterialLibrary,
+    pub material_editor: Option<MaterialEditor>,
+    pub materials_changed: bool,
     alternate_camera: Camera,
     pub volume_visible: bool,
     pub light: bool,
@@ -128,6 +133,11 @@ impl App {
             .and_then(|storage| eframe::get_value(storage, "printers-v1"))
             .filter(|library: &PrinterLibrary| library.validate().is_ok())
             .unwrap_or_default();
+        let materials = context
+            .storage
+            .and_then(|storage| eframe::get_value(storage, "materials-v1"))
+            .filter(|library: &MaterialLibrary| library.validate().is_ok())
+            .unwrap_or_default();
         let mut project = Project::default();
         project.printer = printers.preferred();
         let mut app = Self {
@@ -150,6 +160,9 @@ impl App {
             printers,
             printer_editor: None,
             printers_changed: false,
+            materials,
+            material_editor: None,
+            materials_changed: false,
             alternate_camera: Camera::default(),
             volume_visible: true,
             explode: 0.0,
@@ -548,9 +561,10 @@ impl App {
         self.fit_key = None;
         if tool == Tool::Calibration {
             self.lab.printer = self.project.printer.clone();
-            if !self.project.material.is_empty() {
-                self.lab.material.clone_from(&self.project.material);
-            }
+            self.lab
+                .material_profile
+                .clone_from(&self.project.material_profile);
+            self.lab.material = self.project.material_name().to_owned();
         }
         self.cut = None;
         self.drag_start = None;
@@ -724,7 +738,7 @@ impl App {
         if self.pending.is_some() || self.recoverable.is_some() {
             return;
         }
-        if self.printer_editor.is_some() {
+        if self.printer_editor.is_some() || self.material_editor.is_some() {
             return;
         }
         let files = ctx.input(|i| {
@@ -768,16 +782,22 @@ impl App {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        if self.printer_editor.is_some() {
+        if self.printer_editor.is_some() || self.material_editor.is_some() {
+            let title = if self.printer_editor.is_some() {
+                self.t("Printer manager", "Administrador de impresoras")
+            } else {
+                self.t("Material manager", "Administrador de materiales")
+            };
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .button(self.t("Back to project", "Volver al proyecto"))
                     .clicked()
                 {
                     self.printer_editor = None;
+                    self.material_editor = None;
                 }
                 ui.separator();
-                ui.heading(self.t("Printer manager", "Administrador de impresoras"));
+                ui.heading(title);
             });
             return;
         }
@@ -851,6 +871,9 @@ impl App {
             ui.separator();
             if ui.button(self.t("Printers", "Impresoras")).clicked() {
                 self.open_printer_manager();
+            }
+            if ui.button(self.t("Materials", "Materiales")).clicked() {
+                self.open_material_manager();
             }
             let before = (self.lang, self.light);
             ui.menu_button(self.t("Settings", "Ajustes"), |ui| {
@@ -1047,6 +1070,7 @@ impl App {
             &self.camera,
             self.visible_objects(),
             self.selected,
+            |object| self.project.part_color(object),
         );
         if self.tool == Tool::Inspect
             && self.show_mesh_issues
@@ -1492,6 +1516,7 @@ impl eframe::App for App {
         storage.set_string("light", self.light.to_string());
         eframe::set_value(storage, "calibrations-v1", &self.measurements);
         eframe::set_value(storage, "printers-v1", &self.printers);
+        eframe::set_value(storage, "materials-v1", &self.materials);
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -1507,11 +1532,17 @@ impl eframe::App for App {
         egui::TopBottomPanel::bottom("status")
             .frame(Frame::side_top_panel(&ctx.style()).inner_margin(10.))
             .show(ctx, |ui| self.status(ui));
-        if self.printer_editor.is_some() {
+        if self.printer_editor.is_some() || self.material_editor.is_some() {
             egui::CentralPanel::default()
                 .frame(Frame::central_panel(&ctx.style()).inner_margin(18.0))
                 .show(ctx, |ui| {
-                    ui.add_enabled_ui(enabled, |ui| self.printer_manager(ui));
+                    ui.add_enabled_ui(enabled, |ui| {
+                        if self.printer_editor.is_some() {
+                            self.printer_manager(ui);
+                        } else {
+                            self.material_manager(ui);
+                        }
+                    });
                 });
             if self.printers_changed
                 && let Some(storage) = frame.storage_mut()
@@ -1519,6 +1550,13 @@ impl eframe::App for App {
                 eframe::set_value(storage, "printers-v1", &self.printers);
                 storage.flush();
                 self.printers_changed = false;
+            }
+            if self.materials_changed
+                && let Some(storage) = frame.storage_mut()
+            {
+                eframe::set_value(storage, "materials-v1", &self.materials);
+                storage.flush();
+                self.materials_changed = false;
             }
             self.unsaved_dialog(ctx);
             self.update_recovery(ctx);

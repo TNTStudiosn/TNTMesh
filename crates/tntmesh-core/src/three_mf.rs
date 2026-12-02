@@ -128,7 +128,7 @@ type Material = (String, [u8; 3]);
 
 fn part_material(project: &Project, object: &Object) -> Option<Material> {
     let name = xml_text(project.part_material(object).trim());
-    let color = object.print_assignment.color;
+    let color = project.part_color(object);
     if name.is_empty() && color.is_none() {
         return None;
     }
@@ -244,14 +244,23 @@ mod tests {
     use zip::ZipArchive;
 
     use super::*;
-    use crate::{Printer, geometry::from_solid};
+    use crate::{
+        Printer,
+        geometry::from_solid,
+        material::{Family, MaterialProfile},
+    };
 
     #[test]
     fn reimports_the_bed_with_its_objects_colors_names_and_mirrored_geometry()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let cube = from_solid(&Manifold::cube(18.0, 20.0, 14.0, true))?;
         let mut project = Project::default();
-        project.material = "PETG & café".into();
+        project.material_profile = Some(std::sync::Arc::new(MaterialProfile {
+            name: "Resina & café".into(),
+            family: Family::StandardResin,
+            color: Some([91, 185, 20]),
+            ..MaterialProfile::default()
+        }));
         let name = "Parte «A» & \"B\" <1>";
         let a = project.add(name.into(), cube.clone(), false)?;
         let b = project.add("Parte B".into(), cube.clone(), false)?;
@@ -261,11 +270,9 @@ mod tests {
         let first = project.object_mut(a).unwrap();
         first.transform.scale.x = -1.0;
         first.print_assignment.color = Some([18, 52, 86]);
-        project
-            .object_mut(different_bed)
-            .unwrap()
-            .print_assignment
-            .printer = Some(Printer::BambuA1Mini);
+        let fdm = &mut project.object_mut(different_bed).unwrap().print_assignment;
+        fdm.printer = Some(Printer::BambuA1Mini);
+        fdm.material = Some("PETG".into());
         project.arrange_print(|| Ok(()))?;
         let part = project.object(a).unwrap();
         let plate = part.print_placement().plate;
@@ -320,7 +327,18 @@ mod tests {
             .nth(index)
             .ok_or("missing base material")?;
         assert_eq!(base.attribute("displaycolor"), Some("#123456"));
-        assert_eq!(base.attribute("name"), Some("PETG & café"));
+        assert_eq!(base.attribute("name"), Some("Resina & café"));
+        let other_index = objects[1]
+            .attribute("pindex")
+            .ok_or("missing inherited material index")?
+            .parse()?;
+        let inherited = document
+            .descendants()
+            .filter(|node| node.has_tag_name("base"))
+            .nth(other_index)
+            .ok_or("missing inherited material")?;
+        assert_eq!(inherited.attribute("displaycolor"), Some("#5BB914"));
+        assert_eq!(inherited.attribute("name"), Some("Resina & café"));
 
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();

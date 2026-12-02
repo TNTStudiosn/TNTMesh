@@ -119,6 +119,13 @@ impl App {
         }
         let check = [
             (
+                self.print_status
+                    .iter()
+                    .filter(|part| part.incompatible_material)
+                    .count(),
+                lang.t("with an incompatible material", "con material incompatible"),
+            ),
+            (
                 self.print_status.iter().filter(|part| part.outside).count(),
                 lang.t("outside volume", "fuera del volumen"),
             ),
@@ -222,7 +229,7 @@ impl App {
                 ),
             );
         }
-        if !status.ready_to_export()
+        if (status.outside || status.clearance || status.floating || status.mixed)
             && ui
                 .button(lang.t("Fit to printer", "Adaptar a la impresora"))
                 .on_hover_text(lang.t(
@@ -342,28 +349,71 @@ impl App {
                 }
             });
         let label = ui.label(lang.t("Material", "Material"));
-        let inherited = self.project.material.trim();
-        let material = draft.material.get_or_insert_with(String::new);
-        ui.add(
-            egui::TextEdit::singleline(material)
-                .char_limit(80)
-                .hint_text(if inherited.is_empty() {
-                    lang.t("Unspecified", "Sin asignar")
-                } else {
-                    inherited
-                }),
-        )
-        .labelled_by(label.id);
-        if material.is_empty() {
-            draft.material = None;
+        if let Some(profile) = &draft.material_profile {
+            ui.label(&profile.name).labelled_by(label.id);
+            if ui.small_button(use_default).clicked() {
+                draft.material_profile = None;
+            }
+        } else {
+            let inherited = self.project.material_name().trim();
+            let material = draft.material.get_or_insert_with(String::new);
+            ui.add(
+                egui::TextEdit::singleline(material)
+                    .char_limit(80)
+                    .hint_text(if inherited.is_empty() {
+                        lang.t("Unspecified", "Sin asignar")
+                    } else {
+                        inherited
+                    }),
+            )
+            .labelled_by(label.id);
+            if material.is_empty() {
+                draft.material = None;
+            }
         }
         let printer = draft.printer.as_ref().unwrap_or(&self.project.printer);
+        let effective_profile = if draft.material.is_some() {
+            None
+        } else {
+            draft
+                .material_profile
+                .as_ref()
+                .or(self.project.material_profile.as_ref())
+        };
+        if effective_profile
+            .is_some_and(|profile| profile.family.technology() != printer.technology())
+        {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                lang.t(
+                    "Material incompatible with this printer",
+                    "Material incompatible con esta impresora",
+                ),
+            );
+        }
+        if self
+            .materials
+            .compatible(printer.technology())
+            .next()
+            .is_some()
+        {
+            ui.menu_button(lang.t("Saved materials", "Materiales guardados"), |ui| {
+                for profile in self.materials.compatible(printer.technology()) {
+                    if ui.button(&profile.name).clicked() {
+                        draft.material_profile = Some(profile.clone());
+                        draft.material = None;
+                        ui.close();
+                    }
+                }
+            });
+        }
         if !printer.material_names().is_empty() {
             ui.menu_button(
                 lang.t("Use profile material", "Usar material del perfil"),
                 |ui| {
                     for material in printer.material_names() {
                         if ui.button(material).clicked() {
+                            draft.material_profile = None;
                             draft.material = Some(material.clone());
                             ui.close();
                         }

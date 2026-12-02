@@ -1,6 +1,7 @@
 use manifold_csg::Manifold;
 use serde::{Deserialize, Serialize};
 
+use crate::material::{MaterialFit, MaterialProfile};
 use crate::{Connector, Error, Mesh, Printer, Result, geometry::from_solid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,8 @@ impl Fit {
 pub struct Key {
     printer: Printer,
     material: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    material_profile: Option<MaterialFit>,
     hexagonal: bool,
     width: u16,
     length: u16,
@@ -83,11 +86,28 @@ impl Key {
         Some(Self {
             printer: printer.clone(),
             material: material.to_lowercase(),
+            material_profile: None,
             hexagonal: connector.hexagonal,
             width: hundredths(connector.diameter),
             length: hundredths(connector.length),
             axial_clearance: hundredths(connector.axial_clearance),
         })
+    }
+
+    pub fn with_material_profile(mut self, profile: Option<&MaterialProfile>) -> Option<Self> {
+        if let Some(profile) = profile {
+            if self.printer.technology() != profile.family.technology()
+                || self.material != profile.name.to_lowercase()
+            {
+                return None;
+            }
+            self.material_profile = Some(profile.fit_signature());
+        }
+        Some(self)
+    }
+
+    pub fn printer_name(&self) -> &str {
+        self.printer.name()
     }
 }
 
@@ -102,6 +122,19 @@ struct Measurement {
 pub struct Measurements(Vec<Measurement>);
 
 impl Measurements {
+    pub fn for_material<'a>(
+        &'a self,
+        profile: &MaterialProfile,
+    ) -> impl Iterator<Item = (&'a Key, u16, Fit)> + use<'a> {
+        let name = profile.name.to_lowercase();
+        let signature = profile.fit_signature();
+        self.0.iter().rev().filter_map(move |sample| {
+            (sample.key.material == name
+                && sample.key.material_profile.as_ref() == Some(&signature))
+            .then_some((&sample.key, sample.value, sample.fit))
+        })
+    }
+
     pub fn record(&mut self, key: Key, value: u16, fit: Fit) -> Result<()> {
         if value > 500 {
             return Err(Error::Invalid(
@@ -284,6 +317,45 @@ mod tests {
             stl::write(&gauge, &kit.sockets[1].1, false)?;
             assert!((validate_solid(&stl::read(&gauge)?)? - volumes[1]).abs() < 0.001);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn material_measurements_follow_physical_parameters() -> Result<()> {
+        use crate::material::{Family, Price};
+
+        let mut material = MaterialProfile {
+            name: "Standard resin".into(),
+            family: Family::StandardResin,
+            color: Some([100, 100, 100]),
+            ..MaterialProfile::default()
+        };
+        let printer = Printer::Mars5Ultra;
+        let key = Key::vertical(&printer, &material.name, Connector::default()).unwrap();
+        let mut measurements = Measurements::default();
+        measurements.record(key.clone(), 30, Fit::Correct)?;
+        let profiled = key.clone().with_material_profile(Some(&material)).unwrap();
+        assert_eq!(measurements.clearance(&profiled), None);
+        measurements.record(profiled.clone(), 20, Fit::Correct)?;
+
+        let bytes = serde_json::to_vec(&measurements)?;
+        let restored: Measurements = serde_json::from_slice(&bytes)?;
+        assert_eq!(restored.for_material(&material).count(), 1);
+        assert_eq!(restored.clearance(&key), Some(0.30));
+        material.price = Some(Price {
+            currency: "MXN".into(),
+            cents_per_kg: 60_000,
+        });
+        assert_eq!(
+            restored.clearance(&key.clone().with_material_profile(Some(&material)).unwrap()),
+            Some(0.20)
+        );
+        material.color = Some([80, 20, 50]);
+        assert_eq!(restored.for_material(&material).count(), 0);
+        assert_eq!(
+            restored.clearance(&key.with_material_profile(Some(&material)).unwrap()),
+            None
+        );
         Ok(())
     }
 

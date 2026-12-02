@@ -20,7 +20,8 @@ const LEGACY_MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
 const CONNECTORS_MAGIC: &[u8; 8] = b"TNTM\x02\0\0\0";
 const PRINT_LAYOUT_MAGIC: &[u8; 8] = b"TNTM\x03\0\0\0";
 const ASSIGNMENTS_MAGIC: &[u8; 8] = b"TNTM\x04\0\0\0";
-const MAGIC: &[u8; 8] = b"TNTM\x05\0\0\0";
+const PRINTERS_MAGIC: &[u8; 8] = b"TNTM\x05\0\0\0";
+const MATERIALS_MAGIC: &[u8; 8] = b"TNTM\x06\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
@@ -74,6 +75,8 @@ pub struct Project {
     pub printer: Printer,
     #[serde(default)]
     pub material: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_profile: Option<Arc<crate::material::MaterialProfile>>,
     #[serde(default = "default_gap")]
     pub print_gap: f64,
     #[serde(default, skip_serializing_if = "PrintGrouping::is_default")]
@@ -90,6 +93,7 @@ impl Default for Project {
         Self {
             printer: Printer::default(),
             material: String::new(),
+            material_profile: None,
             print_gap: default_gap(),
             print_grouping: PrintGrouping::default(),
             objects: Vec::new(),
@@ -101,6 +105,12 @@ impl Default for Project {
 }
 
 impl Project {
+    pub fn material_name(&self) -> &str {
+        self.material_profile
+            .as_ref()
+            .map_or(&self.material, |profile| profile.name.as_str())
+    }
+
     pub fn object(&self, id: u64) -> Option<&Object> {
         self.objects.iter().find(|object| object.id == id)
     }
@@ -325,6 +335,14 @@ impl Project {
                 "The project contains an invalid material name",
             ));
         }
+        if let Some(profile) = &self.material_profile {
+            profile.validate()?;
+            if !self.material.is_empty() {
+                return Err(Error::Invalid(
+                    "Choose a project material name or a saved profile",
+                ));
+            }
+        }
         if self.objects.len() > MAX_OBJECTS
             || self.joints.len() > self.objects.len() / 2
             || self.decorations.len() > self.objects.len()
@@ -412,6 +430,14 @@ impl Project {
                     .is_some_and(Printer::introduced_in_schema_five)
             })
     }
+
+    fn uses_material_profiles(&self) -> bool {
+        self.material_profile.is_some()
+            || self
+                .objects
+                .iter()
+                .any(|part| part.print_assignment.material_profile.is_some())
+    }
 }
 
 pub fn load(path: &Path) -> Result<Project> {
@@ -423,7 +449,8 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
     if ![
-        MAGIC,
+        MATERIALS_MAGIC,
+        PRINTERS_MAGIC,
         ASSIGNMENTS_MAGIC,
         PRINT_LAYOUT_MAGIC,
         CONNECTORS_MAGIC,
@@ -470,9 +497,14 @@ pub fn load(path: &Path) -> Result<Project> {
             "This project contains print assignments from a newer schema",
         ));
     }
-    if &header != MAGIC && project.uses_new_printers() {
+    if ![PRINTERS_MAGIC, MATERIALS_MAGIC].contains(&&header) && project.uses_new_printers() {
         return Err(Error::Invalid(
             "This project contains printer profiles from a newer schema",
+        ));
+    }
+    if &header != MATERIALS_MAGIC && project.uses_material_profiles() {
+        return Err(Error::Invalid(
+            "This project contains material profiles from a newer schema",
         ));
     }
     project.validate()?;
@@ -488,8 +520,10 @@ pub fn save(path: &Path, project: &Project) -> Result<()> {
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
     {
         let mut writer = BufWriter::new(output.as_file_mut());
-        writer.write_all(if project.uses_new_printers() {
-            MAGIC
+        writer.write_all(if project.uses_material_profiles() {
+            MATERIALS_MAGIC
+        } else if project.uses_new_printers() {
+            PRINTERS_MAGIC
         } else {
             ASSIGNMENTS_MAGIC
         })?;

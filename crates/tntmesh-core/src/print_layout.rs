@@ -1,11 +1,15 @@
 use std::f64::consts::FRAC_PI_2;
+use std::sync::Arc;
 
 use glam::{DQuat, DVec2, DVec3, EulerRot};
 use serde::{Deserialize, Serialize};
 
-use crate::printer::BuildVolume;
 use crate::{
     Error, Object, Printer, Project, Result, Transform, model::Bounds, project::MAX_OBJECTS,
+};
+use crate::{
+    material::{MaterialFit, MaterialProfile},
+    printer::BuildVolume,
 };
 
 pub const MAX_PLATES: usize = MAX_OBJECTS;
@@ -37,17 +41,28 @@ pub struct PrintAssignment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_profile: Option<Arc<MaterialProfile>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
 }
 
 impl PrintAssignment {
     pub fn is_empty(&self) -> bool {
-        self.printer.is_none() && self.material.is_none() && self.color.is_none()
+        self.printer.is_none()
+            && self.material.is_none()
+            && self.material_profile.is_none()
+            && self.color.is_none()
     }
 
     pub fn validate(&self) -> Result<()> {
         if let Some(printer) = &self.printer {
             printer.validate()?;
+        }
+        if let Some(profile) = &self.material_profile {
+            profile.validate()?;
+            if self.material.is_some() {
+                return Err(Error::Invalid("Choose a material name or a saved profile"));
+            }
         }
         if self.material.as_deref().is_some_and(|name| {
             !valid_material(name) || name.trim().is_empty() || name.trim() != name
@@ -132,11 +147,16 @@ pub struct PrintStatus {
     pub floating: bool,
     pub clearance: bool,
     pub mixed: bool,
+    pub incompatible_material: bool,
 }
 
 impl PrintStatus {
     pub fn ready_to_export(self) -> bool {
-        !self.outside && !self.floating && !self.clearance && !self.mixed
+        !self.outside
+            && !self.floating
+            && !self.clearance
+            && !self.mixed
+            && !self.incompatible_material
     }
 }
 
@@ -150,11 +170,36 @@ impl Project {
     }
 
     pub fn part_material<'a>(&'a self, object: &'a Object) -> &'a str {
+        if let Some(profile) = self.part_material_profile(object) {
+            &profile.name
+        } else {
+            object
+                .print_assignment
+                .material
+                .as_deref()
+                .unwrap_or(&self.material)
+        }
+    }
+
+    pub fn part_material_profile<'a>(&'a self, object: &'a Object) -> Option<&'a MaterialProfile> {
         object
             .print_assignment
-            .material
+            .material_profile
             .as_deref()
-            .unwrap_or(&self.material)
+            .or_else(|| {
+                if object.print_assignment.material.is_some() {
+                    None
+                } else {
+                    self.material_profile.as_deref()
+                }
+            })
+    }
+
+    pub fn part_color(&self, object: &Object) -> Option<[u8; 3]> {
+        object.print_assignment.color.or_else(|| {
+            self.part_material_profile(object)
+                .and_then(|profile| profile.color)
+        })
     }
 
     pub fn bed_printer(&self, plate: usize) -> &Printer {
@@ -176,10 +221,13 @@ impl Project {
             material: grouping
                 .material
                 .then(|| self.part_material(object).trim().to_lowercase()),
-            color: grouping
-                .color
-                .then_some(object.print_assignment.color)
-                .flatten(),
+            material_profile: if grouping.material {
+                self.part_material_profile(object)
+                    .map(MaterialProfile::fit_signature)
+            } else {
+                None
+            },
+            color: grouping.color.then_some(self.part_color(object)).flatten(),
             dimensions: grouping.dimensions.then(|| {
                 [size.x.min(size.y), size.x.max(size.y), size.z]
                     .map(|side| ((side + TOLERANCE) / SIZE_BAND_MM).floor() as u64)
@@ -203,6 +251,9 @@ impl Project {
                     floating: bounds.min.z > TOLERANCE,
                     clearance: false,
                     mixed: false,
+                    incompatible_material: self.part_material_profile(object).is_some_and(
+                        |profile| profile.family.technology() != group.printer.technology(),
+                    ),
                 }
             })
             .collect();
@@ -427,6 +478,7 @@ fn footprints_conflict(a: Bounds, b: Bounds, gap: f64) -> bool {
 struct PrintGroup {
     printer: Printer,
     material: Option<String>,
+    material_profile: Option<MaterialFit>,
     color: Option<[u8; 3]>,
     dimensions: Option<[u64; 3]>,
 }
@@ -447,6 +499,89 @@ mod tests {
 
     fn block(x: f64, y: f64, z: f64) -> Result<Mesh> {
         from_solid(&Manifold::cube(x, y, z, false))
+    }
+
+    #[test]
+    fn material_snapshots_survive_library_edits_and_check_printer_technology() -> Result<()> {
+        use crate::material::{Family, MaterialLibrary, Price};
+
+        let mut materials = MaterialLibrary::default();
+        let original = MaterialProfile {
+            name: "PETG Azul".into(),
+            family: Family::Petg,
+            brand: "Test".into(),
+            color: Some([20, 100, 240]),
+            density_mg_cm3: Some(1250),
+            price: Some(Price {
+                currency: "MXN".into(),
+                cents_per_kg: 34_900,
+            }),
+            connector_clearance_um: Some(150),
+            compensation_um: [-50, 0, 40],
+            minimum_wall_um: Some(800),
+            ..MaterialProfile::default()
+        };
+        let index = materials.save(None, original.clone())?;
+        assert_eq!(
+            materials
+                .compatible(crate::printer::Technology::Resin)
+                .count(),
+            0
+        );
+        let mut project = Project::default();
+        project.printer = Printer::BambuA1Mini;
+        project.material_profile = Some(materials.profiles()[index].clone());
+
+        let inherited = project.add("Inherited".into(), block(22.0, 12.0, 4.0)?, true)?;
+        let explicit = project.add("Different color".into(), block(22.0, 12.0, 4.0)?, true)?;
+        let mut updated = original.clone();
+        updated.color = Some([14, 132, 50]);
+        materials.save(Some(index), updated.clone())?;
+        project
+            .object_mut(explicit)
+            .unwrap()
+            .print_assignment
+            .material_profile = Some(materials.profiles()[index].clone());
+
+        let legacy = project.add("Legacy".into(), block(22.0, 12.0, 4.0)?, true)?;
+        project
+            .object_mut(legacy)
+            .unwrap()
+            .print_assignment
+            .material = Some("Old material".into());
+        project.arrange_print(|| Ok(()))?;
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("material.tntmesh");
+        save(&path, &project)?;
+        let mut restored = load(&path)?;
+        let part = restored.object(inherited).unwrap();
+        let bed = part.print_placement().plate;
+        assert_eq!(restored.part_material_profile(part), Some(&original));
+        assert_eq!(restored.part_color(part), original.color);
+        let saved = restored.object(explicit).unwrap();
+        assert_eq!(restored.part_material_profile(saved), Some(&updated));
+        assert_eq!(restored.part_color(saved), updated.color);
+        let old_part = restored.object(legacy).unwrap();
+        assert_eq!(restored.part_material(old_part), "Old material");
+        assert_eq!(restored.part_material_profile(old_part), None);
+
+        let status = |project: &Project| {
+            project
+                .print_status(bed)
+                .into_iter()
+                .find(|part| part.id == inherited)
+                .unwrap()
+        };
+        assert!(status(&restored).ready_to_export());
+        restored
+            .object_mut(inherited)
+            .unwrap()
+            .print_assignment
+            .printer = Some(Printer::Mars5Ultra);
+        assert!(status(&restored).incompatible_material);
+        assert!(!status(&restored).ready_to_export());
+        Ok(())
     }
 
     #[test]

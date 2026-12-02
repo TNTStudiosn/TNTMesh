@@ -31,6 +31,8 @@ In the development build, **Printers** opens the printer manager. Create an FDM 
 
 Select a part with a bed warning and use **Fit to printer** to try right-angle orientations at its current size. The tool can place the selected part on an empty bed. The assembly and other parts keep their positions.
 
+In the development build, open **Materials** and choose a resin or filament template. Enter your product's properties and save the profile. Use it as the project default or pick it under **Saved materials** in a part's print assignment. Saved projects retain the assigned properties when you edit the library. The material's preview color appears in the viewport and on 3MF exports unless the part has a custom color. In **Calibration Lab**, select the saved material before recording fits to view the measurements in its profile. Dimensional compensation and minimum wall thickness are recorded as reference values.
+
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.

@@ -4,6 +4,7 @@
 - **Cutting and assembly** — interactive straight cuts and cylindrical or hexagonal pin-and-socket joints are available in the preview. Alpha 3 adds repeated connectors, topology inspection, and exact-duplicate cleanup. Editable operations are planned.
 - **Print layout** — alpha 3 adds independent print orientation, automatic placement on multiple beds, footprint clearance checks, and STL export by bed. Alpha 4 adds per-part printer, material and color assignments and grouping by printer, material, color, and dimensions.
 - **Printer manager** — the development build adds factory presets, custom library profiles, bed geometry checks, and right-angle fitting for individual parts. Support envelopes, scale suggestions, and cut suggestions are planned.
+- **Material manager** — the development build adds a resin and filament library, project and part snapshots, and connector measurements by profile. Volume, mass, and cost estimates are planned.
 - **Calibration and customization** — printable vertical fit samples, local measured clearances, and text and SVG surface treatments. Physical tests, editable surface operations, and more calibration orientations and materials are planned.
 - **Advanced preparation** — alpha 4 exports assembly and print beds as multicomponent 3MF. Curved and localized cuts, repair, resin hollowing and drainage, wall analysis, and FDM orientation are planned.
 - **Distribution and stability** — signed Windows packages and updates, more geometry fixtures and performance tests, and platform validation for Linux and macOS.

@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use eframe::egui::{self, RichText};
 use tntmesh_core::{
     Connector, Printer,
     calibration::{Fit, Key, Range, build},
+    material::MaterialProfile,
     stl,
 };
 
@@ -15,6 +18,7 @@ use crate::{
 pub struct Lab {
     pub printer: Printer,
     pub material: String,
+    pub material_profile: Option<Arc<MaterialProfile>>,
     connector: Connector,
     range: Range,
     sample: Option<u16>,
@@ -49,12 +53,41 @@ impl App {
                         }
                     });
                 ui.label(lang.t("Material", "Material"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut lab.material)
-                        .char_limit(80)
-                        .desired_width(210.)
-                        .hint_text(lang.t("e.g. Standard resin", "Ej. Resina estándar")),
-                );
+                if lab
+                    .material_profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.family.technology() != lab.printer.technology())
+                {
+                    lab.material_profile = None;
+                    lab.material.clear();
+                }
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut lab.material)
+                            .char_limit(80)
+                            .desired_width(210.)
+                            .hint_text(lang.t("e.g. Standard resin", "Ej. Resina estándar")),
+                    )
+                    .changed()
+                {
+                    lab.material_profile = None;
+                }
+                if self
+                    .materials
+                    .compatible(lab.printer.technology())
+                    .next()
+                    .is_some()
+                {
+                    ui.menu_button(lang.t("Saved materials", "Materiales guardados"), |ui| {
+                        for profile in self.materials.compatible(lab.printer.technology()) {
+                            if ui.button(&profile.name).clicked() {
+                                lab.material.clone_from(&profile.name);
+                                lab.material_profile = Some(profile.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                }
                 if !lab.printer.material_names().is_empty() {
                     ui.menu_button(
                         lang.t("Use profile material", "Usar material del perfil"),
@@ -62,6 +95,7 @@ impl App {
                             for material in lab.printer.material_names() {
                                 if ui.button(material).clicked() {
                                     lab.material.clone_from(material);
+                                    lab.material_profile = None;
                                     ui.close();
                                 }
                             }
@@ -112,7 +146,8 @@ impl App {
         });
         ui.add_space(8.);
         let samples = self.lab.range.samples();
-        let key = Key::vertical(&self.lab.printer, &self.lab.material, self.lab.connector);
+        let key = Key::vertical(&self.lab.printer, &self.lab.material, self.lab.connector)
+            .and_then(|key| key.with_material_profile(self.lab.material_profile.as_deref()));
         if self.lab.result_key != key {
             self.lab.result_key = key.clone();
             self.lab.sample = None;
@@ -227,9 +262,17 @@ impl App {
                 {
                     let mut project = self.project.clone();
                     project.printer = self.lab.printer.clone();
-                    project.material = self.lab.material.trim().to_owned();
+                    project
+                        .material_profile
+                        .clone_from(&self.lab.material_profile);
+                    project.material = if project.material_profile.is_some() {
+                        String::new()
+                    } else {
+                        self.lab.material.trim().to_owned()
+                    };
                     if project.printer != self.project.printer
                         || project.material != self.project.material
+                        || project.material_profile != self.project.material_profile
                     {
                         self.replace(project, self.selected);
                     }
@@ -287,7 +330,7 @@ fn label(sample: u16) -> String {
     format!("{:.2} mm", f64::from(sample) * 0.01)
 }
 
-fn fit_name(lang: Lang, fit: Fit) -> &'static str {
+pub(crate) fn fit_name(lang: Lang, fit: Fit) -> &'static str {
     match fit {
         Fit::NoEntry => lang.t("Does not enter", "No entra"),
         Fit::Partial => lang.t("Enters partly", "Entra parcialmente"),
