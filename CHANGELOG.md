@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.4
 
 - Added per-part printer, material and color assignments. Automatic layout uses each assigned printer's volume and can group beds by material, color and 25 mm dimension bands.
+- Added multicomponent 3MF export for the active print bed, the assembly, or a selected part. The archive preserves dimensions, names, material labels and preview colors.
 
 ## 0.1.0-alpha.3
 

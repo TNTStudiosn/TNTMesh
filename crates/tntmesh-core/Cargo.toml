@@ -14,8 +14,13 @@ flate2 = "1"
 glam = { version = "0.30", features = ["serde"] }
 harfrust = "0.16.2"
 manifold-csg = { version = "0.4.2", default-features = false }
+quick-xml = { version = "0.41", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 usvg = { version = "0.48.1", default-features = false }
+zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+roxmltree = "0.21"

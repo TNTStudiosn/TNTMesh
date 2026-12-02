@@ -245,7 +245,7 @@ impl App {
         let job = worker.job;
         let canceled = worker.canceled();
         self.busy = None;
-        if canceled {
+        if canceled && !matches!(&result, Ok(Outcome::Exported(_))) {
             self.report(self.t("Operation canceled", "Operación cancelada"), false);
             return;
         }
@@ -339,6 +339,18 @@ impl App {
                         self.t(
                             "Exceeds the print volume of",
                             "Excede el volumen de impresión de"
+                        )
+                    ),
+                    true,
+                );
+            }
+            Err(tntmesh_core::Error::ExportSolid { part, source }) => {
+                self.report(
+                    format!(
+                        "{part} · {} · {source}",
+                        self.t(
+                            "3MF requires a closed solid",
+                            "El formato 3MF requiere un sólido cerrado"
                         )
                     ),
                     true,
@@ -865,15 +877,8 @@ impl App {
                     }
                 }
             }
-            if ui
-                .add_enabled(
-                    self.project.objects.iter().any(|item| item.visible),
-                    egui::Button::new(self.t("Export STL", "Exportar STL")),
-                )
-                .clicked()
-            {
-                self.export_dialog(&ctx, false);
-            }
+            let enabled = self.project.objects.iter().any(|item| item.visible);
+            self.export_menu(ui, self.t("Export", "Exportar"), false, enabled);
         });
     }
 
@@ -1237,6 +1242,7 @@ impl App {
                         Job::Recover => self.t("Recovering project…", "Recuperando proyecto…"),
                         Job::Save => self.t("Saving project…", "Guardando proyecto…"),
                         Job::Export => self.t("Writing STL…", "Escribiendo STL…"),
+                        Job::Export3mf => self.t("Writing 3MF…", "Escribiendo 3MF…"),
                         Job::Cut => self.t("Splitting the solid…", "Dividiendo el sólido…"),
                         Job::Connector => {
                             self.t("Building pin and socket…", "Creando espiga y cavidad…")

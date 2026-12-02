@@ -22,6 +22,7 @@ pub enum Job {
     Recover,
     Save,
     Export,
+    Export3mf,
     Cut,
     Connector,
     Calibration,
@@ -99,6 +100,8 @@ impl Worker {
                 | Job::Validate
                 | Job::Diagnose
                 | Job::Clean
+                | Job::Arrange
+                | Job::Export3mf
         ) && !self.canceled()
     }
 

@@ -1,7 +1,8 @@
 use eframe::egui::{self, Color32, Key, RichText};
 use glam::DVec3;
 use tntmesh_core::{
-    Connector, Plane, Printer, Transform, calibration::Key as CalibrationKey, stl, validate_solid,
+    Connector, Plane, Printer, Transform, calibration::Key as CalibrationKey, stl, three_mf,
+    validate_solid,
 };
 
 use crate::{
@@ -451,15 +452,75 @@ impl App {
                 }
             }
         }
-        if ui
-            .button(self.t("Export selected STL…", "Exportar STL seleccionado…"))
-            .clicked()
-        {
-            self.export_dialog(ui.ctx(), true);
+        self.export_menu(
+            ui,
+            self.t("Export selected part", "Exportar pieza seleccionada"),
+            true,
+            true,
+        );
+    }
+
+    pub(crate) fn export_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        selected_only: bool,
+        enabled: bool,
+    ) -> egui::Response {
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.menu_button(label, |ui| {
+                if ui.button(self.t("STL pieces…", "Piezas STL…")).clicked() {
+                    ui.close();
+                    self.export_dialog(ui.ctx(), selected_only);
+                }
+                if ui.button(self.t("3MF file…", "Archivo 3MF…")).clicked() {
+                    ui.close();
+                    self.export_3mf_dialog(ui.ctx(), selected_only);
+                }
+            })
+            .response
+        })
+        .inner
+    }
+
+    fn export_3mf_dialog(&mut self, ctx: &egui::Context, selected_only: bool) {
+        let (scope, stem) = if self.printing {
+            (
+                three_mf::Scope::Bed(self.plate),
+                format!("TNTMesh-Bed-{:02}", self.plate + 1),
+            )
+        } else if selected_only {
+            let Some(part) = self.selected.and_then(|id| self.project.object(id)) else {
+                return;
+            };
+            (
+                three_mf::Scope::Assembly {
+                    selected: Some(part.id),
+                },
+                file_stem(&part.name),
+            )
+        } else {
+            (
+                three_mf::Scope::Assembly { selected: None },
+                "TNTMesh-Assembly".to_owned(),
+            )
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("3MF", &["3mf"])
+            .set_file_name(format!("{stem}.3mf"));
+        if let Some(folder) = self.path.as_deref().and_then(std::path::Path::parent) {
+            dialog = dialog.set_directory(folder);
+        }
+        if let Some(path) = dialog.save_file() {
+            let project = self.project.clone();
+            self.start(ctx, Job::Export3mf, move |cancel| {
+                three_mf::write(&path, &project, scope, true, || cancel.checkpoint())?;
+                Ok(Outcome::Exported(path))
+            });
         }
     }
 
-    pub fn export_dialog(&mut self, ctx: &egui::Context, selected_only: bool) {
+    fn export_dialog(&mut self, ctx: &egui::Context, selected_only: bool) {
         let objects: Vec<_> = self
             .project
             .objects

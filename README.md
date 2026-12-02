@@ -19,11 +19,13 @@ Download the Windows x64 installer or portable ZIP from [GitHub Releases](https:
 
 Right-drag to orbit, middle-drag to pan, and scroll to zoom. The viewport toolbar provides front, right, top and isometric views.
 
-Starting with alpha 3, switch from **Assembly** to **Print layout** to orient parts for printing. Choose the printer and minimum gap, then use **Auto arrange** to place the visible pieces across one or more beds. Select a part to adjust its position and rotation or move it to another bed. **Export bed STL** writes the current bed's pieces using their print positions. The layout check uses rectangular footprints and the printer's nominal volume. Check supports and toolpaths in your slicer.
+Starting with alpha 3, switch from **Assembly** to **Print layout** to orient parts for printing. Choose the printer and minimum gap, then use **Auto arrange** to place the visible pieces across one or more beds. Select a part to adjust its position and rotation or move it to another bed. Bed exports write only the active bed's pieces using their print positions. The layout check uses rectangular footprints and the printer's nominal volume. Check supports and toolpaths in your slicer.
 
 Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
 
-In the development build, select a part in **Print layout** and use **Print assignment** to set its printer, material and color. Parts without a printer or material assignment use the project defaults. Open **Grouping and defaults** to group by material, color and 25 mm bands on each axis. **Auto arrange** separates printers into different beds and uses each printer’s build volume. Export the active bed once its warnings are resolved. The project retains assigned colors. STL stores geometry.
+Starting with alpha 4, select a part in **Print layout** and use **Print assignment** to set its printer, material and color. Parts without a printer or material assignment use the project defaults. Open **Grouping and defaults** to group by material, color and 25 mm bands on each axis. **Auto arrange** separates printers into different beds and uses each printer’s build volume.
+
+**Export bed → 3MF file** saves each closed solid as a separate object in one file. The file retains positions on the bed, names, material labels and preview colors. **Export** in the Assembly workspace preserves the relative positions of the assembled parts. Choose **STL pieces** for separate geometry files. Select the print process settings in your slicer.
 
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 

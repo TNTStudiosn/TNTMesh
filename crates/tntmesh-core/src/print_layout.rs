@@ -130,6 +130,12 @@ pub struct PrintStatus {
     pub mixed: bool,
 }
 
+impl PrintStatus {
+    pub fn ready_to_export(self) -> bool {
+        !self.outside && !self.floating && !self.clearance && !self.mixed
+    }
+}
+
 impl Project {
     pub fn part_printer(&self, object: &Object) -> Printer {
         object.print_assignment.printer.unwrap_or(self.printer)

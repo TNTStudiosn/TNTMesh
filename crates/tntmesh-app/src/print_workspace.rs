@@ -49,23 +49,12 @@ impl App {
             });
         }
         let exportable = !self.print_status.is_empty()
-            && self
-                .print_status
-                .iter()
-                .all(|part| !part.outside && !part.clearance && !part.floating && !part.mixed);
-        if ui
-            .add_enabled(
-                exportable,
-                egui::Button::new(lang.t("Export bed STL", "Exportar STL de la cama")),
-            )
+            && self.print_status.iter().all(|part| part.ready_to_export());
+        self.export_menu(ui, lang.t("Export bed", "Exportar cama"), false, exportable)
             .on_disabled_hover_text(lang.t(
                 "Resolve the print bed warnings before exporting.",
                 "Resuelve los avisos de la cama antes de exportar.",
-            ))
-            .clicked()
-        {
-            self.export_dialog(ui.ctx(), false);
-        }
+            ));
     }
 
     pub(crate) fn print_inspector(&mut self, ui: &mut egui::Ui) {
