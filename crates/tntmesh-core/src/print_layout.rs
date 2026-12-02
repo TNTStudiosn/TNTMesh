@@ -277,6 +277,24 @@ mod tests {
         assert_eq!(project.object(first).unwrap().print, before);
         Ok(())
     }
+
+    #[test]
+    fn taller_part_can_share_the_last_row_when_there_is_room() -> Result<()> {
+        let mut project = Project::default();
+        let first = project.add("Wide".into(), block(76.0, 48.0, 20.0)?, false)?;
+        let second = project.add("Tall".into(), block(60.0, 55.0, 20.0)?, false)?;
+        project.arrange_print(|| Ok(()))?;
+        for id in [first, second] {
+            assert_eq!(project.object(id).unwrap().print_placement().plate, 0);
+        }
+        assert!(
+            project
+                .print_status(0)
+                .iter()
+                .all(|part| !part.outside && !part.clearance)
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -297,7 +315,6 @@ impl Orientation {
 #[derive(Default)]
 struct Bed {
     shelves: Vec<Shelf>,
-    next_y: f64,
 }
 
 struct Shelf {
@@ -313,23 +330,38 @@ impl Bed {
         bed: DVec2,
         gap: f64,
     ) -> Option<(DVec2, Orientation)> {
-        for shelf in &mut self.shelves {
-            let remaining = DVec2::new(bed.x - shelf.next_x, shelf.height + TOLERANCE);
-            if let Some((size, orientation)) = choose(orientations, remaining, |size| size.x) {
+        let shelf_count = self.shelves.len();
+        for (index, shelf) in self.shelves.iter_mut().enumerate() {
+            let last = index + 1 == shelf_count;
+            let height = if last {
+                bed.y - shelf.y
+            } else {
+                shelf.height + TOLERANCE
+            };
+            let remaining = DVec2::new(bed.x - shelf.next_x, height);
+            if let Some((size, orientation)) = choose(orientations, remaining, |size| {
+                ((size.y - shelf.height).max(0.0), size.x)
+            }) {
                 let origin = DVec2::new(shelf.next_x, shelf.y);
                 shelf.next_x += size.x + gap;
+                if last {
+                    shelf.height = shelf.height.max(size.y);
+                }
                 return Some((origin, orientation));
             }
         }
-        let remaining = DVec2::new(bed.x, bed.y - self.next_y);
-        let (size, orientation) = choose(orientations, remaining, |size| size.y)?;
-        let origin = DVec2::new(0.0, self.next_y);
+        let y = self
+            .shelves
+            .last()
+            .map_or(0.0, |shelf| shelf.y + shelf.height + gap);
+        let remaining = DVec2::new(bed.x, bed.y - y);
+        let (size, orientation) = choose(orientations, remaining, |size| (size.y, size.x))?;
+        let origin = DVec2::new(0.0, y);
         self.shelves.push(Shelf {
-            y: self.next_y,
+            y,
             height: size.y,
             next_x: size.x + gap,
         });
-        self.next_y += size.y + gap;
         Some((origin, orientation))
     }
 }
@@ -337,12 +369,22 @@ impl Bed {
 fn choose(
     orientations: &[Orientation],
     remaining: DVec2,
-    score: impl Fn(DVec2) -> f64,
+    score: impl Fn(DVec2) -> (f64, f64),
 ) -> Option<(DVec2, Orientation)> {
     orientations
         .iter()
         .copied()
         .map(|orientation| (orientation.bounds.size().truncate(), orientation))
         .filter(|(size, _)| size.cmple(remaining).all())
-        .min_by(|a, b| score(a.0).total_cmp(&score(b.0)))
+        .reduce(|best, candidate| {
+            let (best_height, best_width) = score(best.0);
+            let (height, width) = score(candidate.0);
+            if height + TOLERANCE < best_height
+                || ((height - best_height).abs() <= TOLERANCE && width + TOLERANCE < best_width)
+            {
+                candidate
+            } else {
+                best
+            }
+        })
 }
