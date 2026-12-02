@@ -11,12 +11,15 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::decoration::{Placement, Stencil, SurfaceMode};
-use crate::print_layout::{PrintPlacement, default_gap, validate_gap};
+use crate::print_layout::{
+    PrintAssignment, PrintGrouping, PrintPlacement, default_gap, valid_material, validate_gap,
+};
 use crate::{Bounds, Connector, Error, Mesh, Plane, Result, Transform, connect, split};
 
 const LEGACY_MAGIC: &[u8; 8] = b"TNTM\x01\0\0\0";
 const CONNECTORS_MAGIC: &[u8; 8] = b"TNTM\x02\0\0\0";
-const MAGIC: &[u8; 8] = b"TNTM\x03\0\0\0";
+const PRINT_LAYOUT_MAGIC: &[u8; 8] = b"TNTM\x03\0\0\0";
+const MAGIC: &[u8; 8] = b"TNTM\x04\0\0\0";
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_OBJECTS: usize = 512;
 const MAX_PROJECT_TRIANGLES: usize = 10_000_000;
@@ -63,6 +66,8 @@ pub struct Object {
     pub visible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub print: Option<PrintPlacement>,
+    #[serde(default, skip_serializing_if = "PrintAssignment::is_empty")]
+    pub print_assignment: PrintAssignment,
 }
 
 impl Object {
@@ -103,6 +108,8 @@ pub struct Project {
     pub material: String,
     #[serde(default = "default_gap")]
     pub print_gap: f64,
+    #[serde(default, skip_serializing_if = "PrintGrouping::is_default")]
+    pub print_grouping: PrintGrouping,
     pub objects: Vec<Object>,
     pub joints: Vec<Joint>,
     #[serde(default)]
@@ -116,6 +123,7 @@ impl Default for Project {
             printer: Printer::default(),
             material: String::new(),
             print_gap: default_gap(),
+            print_grouping: PrintGrouping::default(),
             objects: Vec::new(),
             joints: Vec::new(),
             decorations: Vec::new(),
@@ -185,6 +193,7 @@ impl Project {
             transform: Transform::default(),
             visible: true,
             print: None,
+            print_assignment: PrintAssignment::default(),
         });
         Ok(id)
     }
@@ -196,6 +205,7 @@ impl Project {
             .ok_or(Error::Invalid("Select a visible model to cut"))?;
         let [positive, negative] = split(&source.mesh.transformed(source.transform)?, plane)?;
         let name = source.name.clone();
+        let assignment = source.print_assignment.clone();
         let before = self.objects.len();
         let a = self.insert(format!("{name} · A"), positive)?;
         let b = match self.insert(format!("{name} · B"), negative) {
@@ -206,6 +216,8 @@ impl Project {
                 return Err(error);
             }
         };
+        self.object_mut(a).expect("inserted piece").print_assignment = assignment.clone();
+        self.object_mut(b).expect("inserted piece").print_assignment = assignment;
         self.object_mut(id).expect("verified source").visible = false;
         self.joints.push(Joint {
             source: id,
@@ -298,6 +310,12 @@ impl Project {
             .insert
             .map(|mesh| draft.insert(name.to_owned(), mesh))
             .transpose()?;
+        for piece in std::iter::once(model).chain(insert) {
+            draft
+                .object_mut(piece)
+                .expect("inserted piece")
+                .print_assignment = source.print_assignment.clone();
+        }
         draft.object_mut(id).expect("verified source").visible = false;
         draft.decorations.push(Decoration {
             source: id,
@@ -320,15 +338,20 @@ impl Project {
         }
         let clean = crate::mesh_health::cleanup(&source.mesh)?;
         let transform = source.transform;
+        let placement = source.print;
+        let assignment = source.print_assignment.clone();
         let copy = self.insert(format!("{} · {suffix}", source.name), clean)?;
-        self.object_mut(copy).expect("inserted copy").transform = transform;
+        let cleaned = self.object_mut(copy).expect("inserted copy");
+        cleaned.transform = transform;
+        cleaned.print = placement;
+        cleaned.print_assignment = assignment;
         self.object_mut(id).expect("verified source").visible = false;
         Ok(copy)
     }
 
     fn validate(&self) -> Result<()> {
         validate_gap(self.print_gap)?;
-        if self.material.chars().count() > 80 || self.material.chars().any(char::is_control) {
+        if !valid_material(&self.material) {
             return Err(Error::Invalid(
                 "The project contains an invalid material name",
             ));
@@ -358,6 +381,7 @@ impl Project {
             }
             object.mesh.validate()?;
             object.transform.validate()?;
+            object.print_assignment.validate()?;
             if object.print.is_some() {
                 object.print_placement().validate(object.transform.scale)?;
             }
@@ -418,7 +442,7 @@ pub fn load(path: &Path) -> Result<Project> {
     let mut input = BufReader::new(file);
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
-    if ![MAGIC, CONNECTORS_MAGIC, LEGACY_MAGIC].contains(&&header) {
+    if ![MAGIC, PRINT_LAYOUT_MAGIC, CONNECTORS_MAGIC, LEGACY_MAGIC].contains(&&header) {
         return Err(Error::Invalid(
             "The project file format or version is unsupported",
         ));
@@ -440,9 +464,22 @@ pub fn load(path: &Path) -> Result<Project> {
             "This project contains connectors from a newer schema",
         ));
     }
-    if &header != MAGIC && project.objects.iter().any(|object| object.print.is_some()) {
+    if [LEGACY_MAGIC, CONNECTORS_MAGIC].contains(&&header)
+        && project.objects.iter().any(|object| object.print.is_some())
+    {
         return Err(Error::Invalid(
             "This project contains print placements from a newer schema",
+        ));
+    }
+    if &header != MAGIC
+        && (!project.print_grouping.is_default()
+            || project
+                .objects
+                .iter()
+                .any(|object| !object.print_assignment.is_empty()))
+    {
+        return Err(Error::Invalid(
+            "This project contains print assignments from a newer schema",
         ));
     }
     project.validate()?;

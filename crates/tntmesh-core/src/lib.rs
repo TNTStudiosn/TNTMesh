@@ -21,6 +21,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("{part} cannot fit the {printer} print volume in either horizontal orientation")]
+    PrintVolume { part: String, printer: &'static str },
     #[error("The solid could not be processed: {0}")]
     Geometry(#[from] manifold_csg::CsgError),
 }

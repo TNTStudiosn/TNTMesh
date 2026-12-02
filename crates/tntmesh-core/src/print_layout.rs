@@ -3,10 +3,13 @@ use std::f64::consts::FRAC_PI_2;
 use glam::{DQuat, DVec2, DVec3, EulerRot};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Object, Project, Result, Transform, model::Bounds, project::MAX_OBJECTS};
+use crate::{
+    Error, Object, Printer, Project, Result, Transform, model::Bounds, project::MAX_OBJECTS,
+};
 
 pub const MAX_PLATES: usize = MAX_OBJECTS;
 const TOLERANCE: f64 = 1e-7;
+pub const SIZE_BAND_MM: f64 = 25.0;
 
 pub(crate) const fn default_gap() -> f64 {
     3.0
@@ -19,6 +22,61 @@ pub(crate) fn validate_gap(gap: f64) -> Result<()> {
         Err(Error::Invalid(
             "Print clearance must be between 0 and 30 mm",
         ))
+    }
+}
+
+pub(crate) fn valid_material(name: &str) -> bool {
+    name.chars().count() <= 80 && !name.chars().any(char::is_control)
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrintAssignment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printer: Option<Printer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+impl PrintAssignment {
+    pub fn is_empty(&self) -> bool {
+        self.printer.is_none() && self.material.is_none() && self.color.is_none()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.material.as_deref().is_some_and(|name| {
+            !valid_material(name) || name.trim().is_empty() || name.trim() != name
+        }) {
+            return Err(Error::Invalid(
+                "Enter a material name between 1 and 80 characters",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrintGrouping {
+    pub material: bool,
+    pub color: bool,
+    pub dimensions: bool,
+}
+
+impl Default for PrintGrouping {
+    fn default() -> Self {
+        Self {
+            material: true,
+            color: false,
+            dimensions: false,
+        }
+    }
+}
+
+impl PrintGrouping {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -69,22 +127,69 @@ pub struct PrintStatus {
     pub outside: bool,
     pub floating: bool,
     pub clearance: bool,
+    pub mixed: bool,
 }
 
 impl Project {
-    pub fn print_status(&self, plate: usize) -> Vec<PrintStatus> {
-        let mut parts: Vec<_> = self
-            .objects
+    pub fn part_printer(&self, object: &Object) -> Printer {
+        object.print_assignment.printer.unwrap_or(self.printer)
+    }
+
+    pub fn part_material<'a>(&'a self, object: &'a Object) -> &'a str {
+        object
+            .print_assignment
+            .material
+            .as_deref()
+            .unwrap_or(&self.material)
+    }
+
+    pub fn bed_printer(&self, plate: usize) -> Printer {
+        self.bed_parts(plate)
+            .next()
+            .map_or(self.printer, |object| self.part_printer(object))
+    }
+
+    pub fn bed_parts(&self, plate: usize) -> impl Iterator<Item = &Object> {
+        self.objects
             .iter()
-            .filter(|object| object.visible && object.print_placement().plate == plate)
+            .filter(move |object| object.visible && object.print_placement().plate == plate)
+    }
+
+    fn print_group(&self, object: &Object, size: DVec3) -> PrintGroup {
+        let grouping = self.print_grouping;
+        PrintGroup {
+            printer: self.part_printer(object),
+            material: grouping
+                .material
+                .then(|| self.part_material(object).trim().to_lowercase()),
+            color: grouping
+                .color
+                .then_some(object.print_assignment.color)
+                .flatten(),
+            dimensions: grouping.dimensions.then(|| {
+                [size.x.min(size.y), size.x.max(size.y), size.z]
+                    .map(|side| ((side + TOLERANCE) / SIZE_BAND_MM).floor() as u64)
+            }),
+        }
+    }
+
+    pub fn print_status(&self, plate: usize) -> Vec<PrintStatus> {
+        let mut first_group = None;
+        let mut mixed = false;
+        let mut parts: Vec<_> = self
+            .bed_parts(plate)
             .map(|object| {
                 let bounds = object.print_transform().bounds(&object.mesh);
+                let group = self.print_group(object, bounds.size());
+                let printer = group.printer;
+                mixed |= *first_group.get_or_insert_with(|| group.clone()) != group;
                 PrintStatus {
                     id: object.id,
                     bounds,
-                    outside: !self.printer.contains(bounds),
+                    outside: !printer.contains(bounds),
                     floating: bounds.min.z > TOLERANCE,
                     clearance: false,
+                    mixed: false,
                 }
             })
             .collect();
@@ -104,12 +209,16 @@ impl Project {
                 }
             }
         }
+        if mixed {
+            for part in &mut parts {
+                part.mixed = true;
+            }
+        }
         parts
     }
 
     pub fn arrange_print(&mut self, keep_going: impl Fn() -> Result<()>) -> Result<()> {
         validate_gap(self.print_gap)?;
-        let size = self.printer.size();
         let mut pieces = Vec::new();
         for (index, object) in self
             .objects
@@ -121,6 +230,9 @@ impl Project {
             let mut transform = object.print_transform();
             transform.position = DVec3::ZERO;
             let original = Orientation::new(object, transform);
+            let footprint = original.bounds.size();
+            let group = self.print_group(object, footprint);
+            let size = group.printer.size();
             let (x, y, z) =
                 (DQuat::from_rotation_z(FRAC_PI_2) * transform.rotation()).to_euler(EulerRot::XYZ);
             transform.rotation_deg = DVec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
@@ -130,40 +242,55 @@ impl Project {
                 .filter(|orientation| (orientation.bounds.size() - size).max_element() <= TOLERANCE)
                 .collect();
             if orientations.is_empty() {
-                return Err(Error::Invalid(
-                    "A part exceeds the print volume in both horizontal orientations",
-                ));
+                return Err(Error::PrintVolume {
+                    part: object.name.clone(),
+                    printer: group.printer.name(),
+                });
             }
-            pieces.push((
+            pieces.push(PreparedPart {
                 index,
-                original.bounds.size().truncate().max_element(),
+                footprint_width: footprint.truncate().max_element(),
+                group,
                 orientations,
-            ));
+            });
         }
-        pieces.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        let mut beds = Vec::<Bed>::new();
+        pieces.sort_by(|a, b| {
+            b.footprint_width
+                .total_cmp(&a.footprint_width)
+                .then(a.index.cmp(&b.index))
+        });
+        let mut beds = Vec::<(PrintGroup, Bed)>::new();
         let mut planned = Vec::with_capacity(pieces.len());
-        let available = size.truncate() + DVec2::splat(TOLERANCE);
-        for (index, _, orientations) in pieces {
+        for PreparedPart {
+            index,
+            group,
+            orientations,
+            ..
+        } in pieces
+        {
             keep_going()?;
-            let (plate, origin, orientation) =
-                match beds.iter_mut().enumerate().find_map(|(plate, bed)| {
+            let size = group.printer.size().truncate();
+            let available = size + DVec2::splat(TOLERANCE);
+            let (plate, origin, orientation) = match beds
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, (setup, _))| setup == &group)
+                .find_map(|(plate, (_, bed))| {
                     bed.place(&orientations, available, self.print_gap)
                         .map(|(origin, orientation)| (plate, origin, orientation))
                 }) {
-                    Some(placement) => placement,
-                    None => {
-                        let mut bed = Bed::default();
-                        let (origin, orientation) = bed
-                            .place(&orientations, available, self.print_gap)
-                            .ok_or(Error::Invalid(
-                                "A part could not be arranged on an empty print bed",
-                            ))?;
-                        beds.push(bed);
-                        (beds.len() - 1, origin, orientation)
-                    }
-                };
-            let origin = origin - size.truncate() * 0.5;
+                Some(placement) => placement,
+                None => {
+                    let mut bed = Bed::default();
+                    let (origin, orientation) =
+                        bed.place(&orientations, available, self.print_gap).ok_or(
+                            Error::Invalid("A part could not be arranged on an empty print bed"),
+                        )?;
+                    beds.push((group, bed));
+                    (beds.len() - 1, origin, orientation)
+                }
+            };
+            let origin = origin - size * 0.5;
             let placement = PrintPlacement {
                 plate,
                 position: origin.extend(0.0) - orientation.bounds.min,
@@ -177,6 +304,21 @@ impl Project {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrintGroup {
+    printer: Printer,
+    material: Option<String>,
+    color: Option<[u8; 3]>,
+    dimensions: Option<[u64; 3]>,
+}
+
+struct PreparedPart {
+    index: usize,
+    footprint_width: f64,
+    group: PrintGroup,
+    orientations: Vec<Orientation>,
 }
 
 #[cfg(test)]
@@ -225,6 +367,9 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("beds.tntmesh");
         save(&path, &project)?;
+        let mut compatible_bytes = std::fs::read(&path)?;
+        compatible_bytes[4] = 3;
+        std::fs::write(&path, compatible_bytes)?;
         let reopened = load(&path)?;
         assert_eq!(reopened.print_gap, 6.0);
         let reloaded = reopened.object(first).unwrap();
@@ -292,6 +437,88 @@ mod tests {
                 .print_status(0)
                 .iter()
                 .all(|part| !part.outside && !part.clearance)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn arranges_each_assignment_on_its_printer_and_detects_incompatible_manual_beds() -> Result<()>
+    {
+        let mut project = Project::default();
+        project.material = "PETG".into();
+        project.print_grouping.color = true;
+        project.print_grouping.dimensions = true;
+        let first = project.add("One".into(), block(10.0, 12.0, 14.0)?, false)?;
+        let equal = project.add("Matching".into(), block(12.0, 10.0, 16.0)?, false)?;
+        let color = project.add("Another color".into(), block(11.0, 12.0, 14.0)?, false)?;
+        let material = project.add("Another material".into(), block(11.0, 12.0, 14.0)?, false)?;
+        let dimensions = project.add("Taller".into(), block(11.0, 12.0, 26.0)?, false)?;
+        let printer = project.add("FDM".into(), block(112.0, 105.0, 175.0)?, false)?;
+        let cyan = [0, 230, 230];
+        for id in [first, equal, material, dimensions] {
+            project.object_mut(id).unwrap().print_assignment.color = Some(cyan);
+        }
+        project.object_mut(equal).unwrap().print_assignment.material = Some("petg".into());
+        project
+            .object_mut(material)
+            .unwrap()
+            .print_assignment
+            .material = Some("PLA".into());
+        project.object_mut(color).unwrap().print_assignment.color = Some([240, 32, 16]);
+        project
+            .object_mut(printer)
+            .unwrap()
+            .print_assignment
+            .printer = Some(Printer::BambuA1Mini);
+        project.arrange_print(|| Ok(()))?;
+
+        let bed_for = |project: &Project, id| project.object(id).unwrap().print_placement().plate;
+        let first_bed = bed_for(&project, first);
+        assert_eq!(first_bed, bed_for(&project, equal));
+        let beds = [color, material, dimensions, printer].map(|id| bed_for(&project, id));
+        assert!(beds.iter().all(|&bed| bed != first_bed));
+        assert_eq!(
+            beds.into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            4
+        );
+        assert_eq!(
+            project.bed_printer(bed_for(&project, printer)),
+            Printer::BambuA1Mini
+        );
+        for bed in [first_bed, beds[0], beds[1], beds[2], beds[3]] {
+            assert!(
+                project
+                    .print_status(bed)
+                    .iter()
+                    .all(|part| !part.mixed && !part.outside)
+            );
+        }
+
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("assignments.tntmesh");
+        save(&path, &project)?;
+        let mut project = load(&path)?;
+        assert!(project.print_grouping.color && project.print_grouping.dimensions);
+        let moved = project.object_mut(equal).unwrap();
+        assert_eq!(moved.print_assignment.color, Some(cyan));
+        assert_eq!(moved.print_assignment.material.as_deref(), Some("petg"));
+        moved.print.as_mut().unwrap().plate = beds[0];
+        assert!(project.print_status(beds[0]).iter().all(|part| part.mixed));
+        project.print_grouping.color = false;
+        assert!(project.print_status(beds[0]).iter().all(|part| !part.mixed));
+
+        project.object_mut(equal).unwrap().print_assignment.material = Some(" untrimmed ".into());
+        assert!(save(&path, &project).is_err());
+        assert_eq!(
+            load(&path)?
+                .object(equal)
+                .unwrap()
+                .print_assignment
+                .material
+                .as_deref(),
+            Some("petg")
         );
         Ok(())
     }

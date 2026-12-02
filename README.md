@@ -23,6 +23,8 @@ Starting with alpha 3, switch from **Assembly** to **Print layout** to orient pa
 
 Use **Calibration Lab** to export a reference pin and labeled sockets as STLs. Print them upright, test the fit, and record the result. Choose **Use printer and material in project** to apply the measured clearance to new vertical connectors with the same shape, width, length and axial clearance.
 
+In the development build, select a part in **Print layout** and use **Print assignment** to set its printer, material and color. Parts without a printer or material assignment use the project defaults. Open **Grouping and defaults** to group by material, color and 25 mm bands on each axis. **Auto arrange** separates printers into different beds and uses each printer’s build volume. Export the active bed once its warnings are resolved. The project retains assigned colors. STL stores geometry.
+
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.

@@ -6,8 +6,8 @@ use eframe::egui::{
 use glam::DVec3;
 use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
 use tntmesh_core::mesh_health::{EdgeProblem, Topology};
-use tntmesh_core::print_layout::PrintStatus;
-use tntmesh_core::{Bounds, Connector, Object, Plane, Project, Transform, stl};
+use tntmesh_core::print_layout::{PrintAssignment, PrintStatus};
+use tntmesh_core::{Bounds, Connector, Object, Plane, Printer, Project, Transform, stl};
 
 use crate::{
     calibration::Lab,
@@ -76,6 +76,7 @@ pub struct App {
     pub printing: bool,
     pub plate: usize,
     pub print_status: Vec<PrintStatus>,
+    pub print_assignment_draft: Option<(PrintAssignment, PrintAssignment)>,
     alternate_camera: Camera,
     pub volume_visible: bool,
     pub light: bool,
@@ -133,6 +134,7 @@ impl App {
             printing: false,
             plate: 0,
             print_status: Vec::new(),
+            print_assignment_draft: None,
             alternate_camera: Camera::default(),
             volume_visible: true,
             explode: 0.0,
@@ -330,6 +332,18 @@ impl App {
                     false,
                 );
             }
+            Err(tntmesh_core::Error::PrintVolume { part, printer }) => {
+                self.report(
+                    format!(
+                        "{part} · {} {printer}",
+                        self.t(
+                            "Exceeds the print volume of",
+                            "Excede el volumen de impresión de"
+                        )
+                    ),
+                    true,
+                );
+            }
             Err(error) => {
                 self.after_save = None;
                 self.report(
@@ -407,6 +421,7 @@ impl App {
         self.printing = false;
         self.plate = 0;
         self.print_status.clear();
+        self.print_assignment_draft = None;
         self.set_tool(Tool::Select);
     }
 
@@ -438,6 +453,18 @@ impl App {
         self.fit();
     }
 
+    pub fn display_printer(&self) -> Printer {
+        if self.printing {
+            self.project.bed_printer(self.plate)
+        } else {
+            self.selected
+                .and_then(|id| self.project.object(id))
+                .map_or(self.project.printer, |object| {
+                    self.project.part_printer(object)
+                })
+        }
+    }
+
     fn change_workspace(&mut self, printing: bool) {
         if self.printing == printing {
             return;
@@ -455,11 +482,15 @@ impl App {
 
     pub fn select(&mut self, id: Option<u64>) {
         self.design.anchor = None;
-        self.selected = id.filter(|&id| {
+        let id = id.filter(|&id| {
             self.project.object(id).is_some_and(|object| {
                 object.visible && (!self.printing || object.print_placement().plate == self.plate)
             })
         });
+        if self.selected != id {
+            self.print_assignment_draft = None;
+        }
+        self.selected = id;
         self.selected_bounds = self
             .selected
             .and_then(|id| self.project.object(id))
@@ -497,7 +528,7 @@ impl App {
 
     pub fn fit(&mut self) {
         if self.printing {
-            let half = self.project.printer.size() * 0.5;
+            let half = self.display_printer().size() * 0.5;
             let bed = Bounds {
                 min: (-half).with_z(0.0),
                 max: half.with_z(0.0),
@@ -961,7 +992,7 @@ impl App {
             &painter,
             rect,
             &self.camera,
-            self.project.printer.size(),
+            self.display_printer().size(),
             self.volume_visible,
             self.light,
         );
@@ -1259,7 +1290,7 @@ impl App {
                 ));
             }
             ui.separator();
-            ui.weak(self.project.printer.name());
+            ui.weak(self.display_printer().name());
             if self.revision != self.saved_revision {
                 ui.weak(self.t("Unsaved changes", "Cambios sin guardar"));
             }

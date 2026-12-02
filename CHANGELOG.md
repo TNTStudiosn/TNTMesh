@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added per-part printer, material and color assignments. Automatic layout uses each assigned printer's volume and can group beds by material, color and 25 mm dimension bands.
+
 ## 0.1.0-alpha.3
 
 - Added mesh topology inspection, viewport highlights for problem edges, and cleanup of exact duplicate vertices and faces and zero-area triangles.

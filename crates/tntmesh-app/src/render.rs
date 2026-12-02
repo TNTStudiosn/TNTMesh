@@ -349,6 +349,9 @@ pub fn paint_models<'a>(
             );
             let tint = if selected == Some(object.id) {
                 [0.96, 0.60, 0.36, 1.0]
+            } else if let Some([r, g, b]) = object.print_assignment.color {
+                let to_float = |channel| f32::from(channel) / 255.0;
+                [to_float(r), to_float(g), to_float(b), 1.0]
             } else if object.id % 2 == 0 {
                 [0.57, 0.69, 0.73, 1.0]
             } else {

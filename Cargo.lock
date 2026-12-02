@@ -3095,7 +3095,7 @@ dependencies = [
 
 [[package]]
 name = "tntmesh-app"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -3109,7 +3109,7 @@ dependencies = [
 
 [[package]]
 name = "tntmesh-core"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "epaint_default_fonts",
  "flate2",

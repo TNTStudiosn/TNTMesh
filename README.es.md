@@ -23,6 +23,8 @@ A partir de alpha 3, cambia de **Ensamblaje** a **Camas de impresión** para ori
 
 En **Laboratorio de calibración**, exporta una espiga de referencia y las cavidades etiquetadas como STL. Imprímelas en vertical, prueba el ajuste y registra el resultado. Elige **Usar impresora y material en el proyecto** para aplicar la holgura medida a nuevos conectores verticales con la misma forma, ancho, largo y holgura axial.
 
+En la compilación de desarrollo, selecciona una pieza en **Camas de impresión** y abre **Asignación de impresión** para elegir impresora, material y color. Las piezas sin impresora o material asignado heredan los valores del proyecto. En **Agrupación y valores iniciales** puedes agrupar por material, color y rangos de 25 mm en cada eje. **Distribuir** separa las piezas por impresora y usa el volumen de cada una. Resuelve los avisos antes de exportar la cama activa. El proyecto conserva los colores asignados. El formato STL guarda la geometría.
+
 En **Texto y SVG**, crea una pieza independiente o elige **Relieve**, **Grabado** o **Incrustación** y haz clic en una superficie. Aplica el diseño antes de cortar el modelo. Una incrustación se exporta como una pieza aparte junto al modelo modificado.
 
 TNTMesh crea copias de recuperación de los cambios sin guardar. Tras un cierre inesperado, elige una copia al iniciar o abre **Proyecto → Recuperar proyecto sin guardar**. El proyecto recuperado se abre como una copia sin guardar.
