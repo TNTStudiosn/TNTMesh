@@ -7,6 +7,7 @@ mod geometry;
 pub mod material;
 pub mod mesh_health;
 mod model;
+pub mod primitive;
 pub mod print_layout;
 pub mod printer;
 mod project;

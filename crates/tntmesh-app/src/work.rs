@@ -27,6 +27,7 @@ pub enum Job {
     Connector,
     Calibration,
     Decoration,
+    Primitive,
     Validate,
     Diagnose,
     Clean,
@@ -98,6 +99,7 @@ impl Worker {
                 | Job::Cut
                 | Job::Connector
                 | Job::Decoration
+                | Job::Primitive
                 | Job::Validate
                 | Job::Diagnose
                 | Job::Clean

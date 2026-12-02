@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a labeled XYZ calibration coupon with a configurable nominal size and separate axis measurements by printer and material.
+- Added twelve printable primitives with editable dimensions and wall thickness checks for annular shapes.
 
 ## 0.1.0-alpha.5
 

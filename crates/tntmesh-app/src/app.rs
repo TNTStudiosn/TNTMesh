@@ -8,6 +8,7 @@ use tntmesh_core::calibration::{Key as CalibrationKey, Measurements};
 use tntmesh_core::dimensional::Measurements as DimensionalMeasurements;
 use tntmesh_core::material::MaterialLibrary;
 use tntmesh_core::mesh_health::{EdgeProblem, Topology};
+use tntmesh_core::primitive::Primitive;
 use tntmesh_core::print_layout::{PrintAssignment, PrintStatus};
 use tntmesh_core::printer::PrinterLibrary;
 use tntmesh_core::{Bounds, Connector, Object, Plane, Printer, Project, Transform, stl};
@@ -53,6 +54,7 @@ pub enum Tool {
     Inspect,
     Calibration,
     Decoration,
+    Shapes,
 }
 
 #[derive(Clone)]
@@ -77,6 +79,7 @@ pub struct App {
     pub selected_bounds: Option<Bounds>,
     pub path: Option<PathBuf>,
     pub tool: Tool,
+    pub primitive: Primitive,
     pub camera: Camera,
     pub printing: bool,
     pub plate: usize,
@@ -154,6 +157,7 @@ impl App {
             selected_bounds: None,
             path: None,
             tool: Tool::Select,
+            primitive: Primitive::TEMPLATES[0],
             camera: Camera::default(),
             printing: false,
             plate: 0,
@@ -297,6 +301,7 @@ impl App {
                         self.t("Printable design created", "Diseño imprimible creado")
                     }
                     Job::Clean => self.t("Clean copy created", "Copia limpia creada"),
+                    Job::Primitive => self.t("Shape added", "Forma añadida"),
                     Job::Arrange => self.t("Print beds arranged", "Camas de impresión organizadas"),
                     Job::FitPrinter => self.t(
                         "Print orientation updated",
@@ -930,12 +935,16 @@ impl App {
                     Tool::Calibration,
                     self.t("Calibration Lab", "Laboratorio de calibración"),
                 ),
+                (Tool::Shapes, self.t("Shapes", "Formas")),
                 (Tool::Decoration, self.t("Text and SVG", "Texto y SVG")),
             ] {
                 if ui
                     .add_enabled(
                         self.selected.is_some()
-                            || matches!(tool, Tool::Select | Tool::Calibration | Tool::Decoration),
+                            || matches!(
+                                tool,
+                                Tool::Select | Tool::Calibration | Tool::Decoration | Tool::Shapes
+                            ),
                         egui::Button::selectable(self.tool == tool, label),
                     )
                     .clicked()
@@ -955,10 +964,7 @@ impl App {
         ui.heading(self.t("Models", "Modelos"));
         ui.add_space(5.);
         if self.project.objects.is_empty() {
-            ui.label(
-                RichText::new(self.t("Import an STL to start.", "Importa un STL para empezar."))
-                    .weak(),
-            );
+            ui.weak(self.t("No models yet.", "Aún no hay modelos."));
             return;
         }
         let mut selected = self.selected;
@@ -1278,6 +1284,18 @@ impl App {
                     {
                         self.request_next(&ctx, Next::Open);
                     }
+                    if !self.printing
+                        && self.tool != Tool::Shapes
+                        && ui
+                            .add_enabled(
+                                self.busy.is_none(),
+                                egui::Button::new(self.t("Create a shape", "Crear una forma")),
+                            )
+                            .clicked()
+                    {
+                        self.set_tool(Tool::Shapes);
+                        self.compact_panels = true;
+                    }
                     if ui
                         .add_enabled(
                             self.busy.is_none(),
@@ -1338,6 +1356,9 @@ impl App {
                             "Building printable outlines…",
                             "Generando contornos imprimibles…",
                         ),
+                        Job::Primitive => {
+                            self.t("Building a solid shape…", "Generando una forma sólida…")
+                        }
                     }
                 };
                 ui.label(label);

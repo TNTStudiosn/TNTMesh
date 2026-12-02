@@ -37,6 +37,8 @@ Open **Materials** and choose a resin or filament template. Enter your product's
 
 **Text and SVG** creates a separate extrusion or applies **Raised**, **Engraved**, or **Inlay** to a surface you select on a model. Apply the design before cutting the model. Inlaid designs export as a separate part alongside the modified model.
 
+In the development build, use **Shapes** to start a project with a box, sphere, cylinder, cone, torus, prism, pyramid, capsule, tube, ring, plate, or rounded box. Enter its dimensions and choose **Add shape** to create a closed mesh on the bed. Use **Transform** to position it and **Export** to save it as a printable part.
+
 TNTMesh creates recovery copies of unsaved edits. After an unexpected exit, choose a copy at startup or open **Project → Recover unsaved project**. A recovered project opens as an unsaved copy.
 
 This is an early Windows x64 preview. Cutting and connectors work on closed, consistently oriented solids. Starting with alpha 3, a cut can have multiple cylindrical or hexagonal connectors. Physical fit depends on the printer, material and process settings.

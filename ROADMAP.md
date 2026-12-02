@@ -6,5 +6,6 @@
 - **Printer manager** — alpha 5 adds factory presets, custom library profiles, bed geometry checks, and right-angle fitting for individual parts. Support envelopes, scale suggestions, and cut suggestions are planned.
 - **Material manager** — alpha 5 adds a resin and filament library, project and part snapshots, and connector measurements by profile. Volume, mass, and cost estimates are planned.
 - **Calibration and customization** — printable vertical fit samples, local measured clearances, and text and SVG surface treatments. The development build adds a labeled XYZ coupon and measured deviations by printer and material. Physical print validation, editable surface operations, and more calibration orientations are planned.
+- **Solid modeling** — the development build adds twelve standalone printable shapes. Boolean operations, repeated patterns, and generators for bases and keychains are planned.
 - **Advanced preparation** — alpha 4 exports assembly and print beds as multicomponent 3MF. Curved and localized cuts, repair, resin hollowing and drainage, wall analysis, and FDM orientation are planned.
 - **Distribution and stability** — signed Windows packages and updates, more geometry fixtures and performance tests, and platform validation for Linux and macOS.

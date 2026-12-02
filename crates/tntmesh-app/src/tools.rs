@@ -23,6 +23,7 @@ impl App {
             Tool::Inspect => self.t("Print check", "Revisión de impresión"),
             Tool::Calibration => return,
             Tool::Decoration => self.t("Text and SVG", "Texto y SVG"),
+            Tool::Shapes => self.t("Solid shapes", "Formas sólidas"),
         };
         ui.heading(tool_name);
         ui.add_space(6.);
@@ -55,7 +56,7 @@ impl App {
             });
             ui.add_space(7.);
             match self.tool {
-                Tool::Select | Tool::Decoration => {}
+                Tool::Select | Tool::Decoration | Tool::Shapes => {}
                 Tool::Transform => self.transform_controls(ui, id),
                 Tool::Cut => self.cut_controls(ui, id),
                 Tool::Connect => self.connector_controls(ui, id),
@@ -66,6 +67,10 @@ impl App {
         }
         if self.tool == Tool::Decoration {
             self.decoration_controls(ui);
+            ui.separator();
+        }
+        if self.tool == Tool::Shapes {
+            self.primitive_controls(ui);
             ui.separator();
         }
         self.printer_controls(ui);
